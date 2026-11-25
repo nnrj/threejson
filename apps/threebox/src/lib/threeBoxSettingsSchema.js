@@ -25,6 +25,7 @@ export const THREEBOX_SETTINGS_DEFAULTS = {
     defaultProviderId: "",
     rememberKeys: true,
     builtinBackendUrl: DEFAULT_BUILTIN_BACKEND_URL,
+    builtinProtocolVersion: "1",
     selfName: "ThreeBox",
     defaultImageModel: "dall-e-3",
   },
@@ -72,6 +73,7 @@ export const THREEBOX_SETTINGS_FIELDS = [
     placeholder: "https://api.threebox.org",
     testEndpoint: "builtinBackend"
   },
+  { section: "ai", path: "ai.builtinProtocolVersion", type: "select", label: "社区服务协议", hint: "旧服务选择 v1；声明支持新版公开协议的官方或自托管服务可选择 v2。普通聊天接口请使用自定义供应商。", options: [["1", "v1（兼容现有服务）"], ["2", "v2（能力发现与匿名凭据）"]] },
   { section: "ai", path: "ai.selfName", type: "text", label: "AI 自称" },
   {
     section: "ai",

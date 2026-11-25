@@ -346,7 +346,7 @@ async function main() {
     const mayUseBuiltin = isBuiltinPrivacyAccepted("threebox");
     return {
       baseUrl: customUrl || (mayUseBuiltin ? String(settings?.ai?.builtinBackendUrl || "").trim() : ""),
-      apiKey: customKey || (mayUseBuiltin ? String(builtin?.apiKey || "").trim() : "")
+      apiKey: customKey || (!customUrl && mayUseBuiltin && builtin?.builtinKeyBackend === String(settings?.ai?.builtinBackendUrl || "").replace(/\/+$/, "") ? String(builtin?.apiKey || "").trim() : "")
     };
   }
 
@@ -443,6 +443,10 @@ async function main() {
   // whichever of handleGenerateTurn/handleAdjustTurn created it, so it's always null once the
   // composer is usable again.
   let activeAbortController = null;
+  window.addEventListener("threebox-backend-changing", () => {
+    activeAbortController?.abort(new DOMException("Backend changed", "AbortError"));
+    for (const controller of textureJobsByTurnId.values()) controller.abort(new DOMException("Backend changed", "AbortError"));
+  });
 
   function getVisionCapable() {
     const settings = settingsModal.getSettings();

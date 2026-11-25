@@ -17,6 +17,9 @@ import {
 } from "@threejson/host-kit/js/builtinAiProvider.js";
 import { isBuiltinPrivacyAccepted as isBuiltinPrivacyAcceptedRaw } from "@threejson/host-kit/js/builtinProviderPrivacy.js";
 import { THREEBOX_BUILTIN_PROVIDER_ID } from "./threeBoxSettingsSchema.js";
+import { credentialForBackend, createBackendRequestScope } from "@threejson/host-kit/js/backendCredentialScope.js";
+
+export const builtinRequestScope = createBackendRequestScope();
 
 const PRIVACY_SCOPE = "threebox";
 
@@ -41,28 +44,32 @@ async function ensureBuiltinApiKeyInternal(settingsController, options = {}) {
     return;
   }
   const settings = settingsController.getSettings();
+  const scope = builtinRequestScope.select(backendUrl(settings));
   const provider = findBuiltinProvider(settings);
   if (!provider) {
     return;
   }
   const now = Date.now();
   const expiresAt = Number(provider.builtinKeyExpiresAt || 0);
-  if (provider.apiKey && expiresAt - now > KEY_REISSUE_MARGIN_MS) {
+  if (credentialForBackend(provider, backendUrl(settings)) && expiresAt - now > KEY_REISSUE_MARGIN_MS) {
     return;
   }
   try {
-    const body = await issueBuiltinApiKey(backendUrl(settings));
+    const body = await issueBuiltinApiKey(backendUrl(settings), { signal: scope.signal, protocolVersion: settings.ai.builtinProtocolVersion });
+    if (scope.signal.aborted) return;
     settingsController.updateSettings((draft) => {
       const draftProvider = findBuiltinProvider(draft);
-      if (!draftProvider) {
+      if (!draftProvider || backendUrl(draft) !== backendUrl(settings)) {
         return;
       }
       draftProvider.apiKey = body.apiKey;
+      draftProvider.builtinKeyBackend = scope.identity;
       draftProvider.builtinKeyExpiresAt = body.expiresAt;
       draftProvider.builtinShortId = body.shortId;
       draftProvider.builtinQuota = body.quota;
     });
   } catch (error) {
+    if (scope.signal.aborted) return;
     console.warn("[threebox] built-in provider key issuance failed:", error);
     if (!provider.apiKey) {
       options.onUnavailable?.(error);
@@ -71,13 +78,17 @@ async function ensureBuiltinApiKeyInternal(settingsController, options = {}) {
 }
 
 let inFlightEnsurePromise = null;
+let inFlightSignal = null;
 
 /** Public entry point — deduplicates concurrent callers into a single in-flight request. */
 export function ensureBuiltinApiKey(settingsController, options = {}) {
-  if (!inFlightEnsurePromise) {
-    inFlightEnsurePromise = ensureBuiltinApiKeyInternal(settingsController, options).finally(() => {
-      inFlightEnsurePromise = null;
+  const { signal } = builtinRequestScope.select(backendUrl(settingsController.getSettings()));
+  if (!inFlightEnsurePromise || inFlightSignal !== signal) {
+    inFlightSignal = signal;
+    const pending = ensureBuiltinApiKeyInternal(settingsController, options).finally(() => {
+      if (inFlightEnsurePromise === pending) inFlightEnsurePromise = null;
     });
+    inFlightEnsurePromise = pending;
   }
   return inFlightEnsurePromise;
 }
@@ -94,20 +105,22 @@ export async function refreshBuiltinQuota(settingsController, options = {}) {
     return null;
   }
   const settings = settingsController.getSettings();
+  const scope = builtinRequestScope.select(backendUrl(settings));
   const provider = findBuiltinProvider(settings);
-  if (!provider?.apiKey) {
+  if (!credentialForBackend(provider, backendUrl(settings))) {
     options.onStatus?.("unavailable");
     return provider?.builtinQuota || null;
   }
   try {
-    const body = await fetchBuiltinQuotaRaw(backendUrl(settings), provider.apiKey);
+    const body = await fetchBuiltinQuotaRaw(backendUrl(settings), provider.apiKey, { signal: scope.signal });
+    if (scope.signal.aborted) return null;
     const changed =
       JSON.stringify(body.quota) !== JSON.stringify(provider.builtinQuota) ||
       body.shortId !== provider.builtinShortId;
     if (changed) {
       settingsController.updateSettings((draft) => {
         const draftProvider = findBuiltinProvider(draft);
-        if (!draftProvider) {
+        if (!draftProvider || backendUrl(draft) !== backendUrl(settings) || draftProvider.apiKey !== provider.apiKey) {
           return;
         }
         draftProvider.builtinQuota = body.quota;
@@ -117,6 +130,7 @@ export async function refreshBuiltinQuota(settingsController, options = {}) {
     options.onStatus?.("fresh");
     return body.quota;
   } catch {
+    if (scope.signal.aborted) return null;
     options.onStatus?.("stale");
     return provider.builtinQuota || null;
   }

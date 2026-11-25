@@ -9,6 +9,9 @@
  * honours ai.rememberKeys / sync.rememberAccessToken).
  */
 import { useSyncExternalStore } from "react";
+import { backendIdentity, clearBackendCredential } from "@threejson/host-kit/js/backendCredentialScope.js";
+import { BUILTIN_PROVIDER_TYPE } from "@threejson/host-kit/js/builtinAiProvider.js";
+import { builtinRequestScope } from "./lib/threeBoxBuiltinProvider.js";
 import {
   cloneThreeBoxSettings,
   getSettingsByPath,
@@ -36,6 +39,13 @@ export function getThreeBoxSettings() {
 
 /** Replaces the whole settings object (used by the modal's Save) and persists it. */
 export function setThreeBoxSettings(next) {
+  if (backendIdentity(current.ai.builtinBackendUrl) !== backendIdentity(next.ai.builtinBackendUrl) || current.ai.builtinProtocolVersion !== next.ai.builtinProtocolVersion) {
+    next = cloneThreeBoxSettings(next);
+    for (const provider of next.ai.providers) if (provider.provider === BUILTIN_PROVIDER_TYPE) clearBackendCredential(provider);
+    builtinRequestScope.select(next.ai.builtinBackendUrl);
+    builtinRequestScope.reset();
+    if (typeof window !== "undefined") window.dispatchEvent(new Event("threebox-backend-changing"));
+  }
   current = cloneThreeBoxSettings(next);
   persistThreeBoxSettings(current);
   emit();

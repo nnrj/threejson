@@ -9,6 +9,9 @@ import {
 import { showToast } from "./threeBoxUiFeedback.js";
 import { t } from "../../shared/i18n/index.js";
 import { isBuiltinPrivacyAccepted } from "../../shared/js/builtinProviderPrivacy.js";
+import { credentialForBackend, createBackendRequestScope } from "../../shared/js/backendCredentialScope.js";
+
+export const builtinRequestScope = createBackendRequestScope();
 
 // Re-exported so existing ThreeBox imports of `getDisplayDeviceId` from this module keep working
 // unchanged — the actual fingerprinting/hashing now lives in the shared module (see
@@ -57,23 +60,26 @@ async function ensureBuiltinApiKeyInternal(settingsModal) {
     return;
   }
   const settings = settingsModal.getSettings();
+  const scope = builtinRequestScope.select(backendUrl(settings));
   const provider = findBuiltinProvider(settings);
   if (!provider) {
     return;
   }
   const now = Date.now();
   const expiresAt = Number(provider.builtinKeyExpiresAt || 0);
-  if (provider.apiKey && expiresAt - now > KEY_REISSUE_MARGIN_MS) {
+  if (credentialForBackend(provider, backendUrl(settings)) && expiresAt - now > KEY_REISSUE_MARGIN_MS) {
     return;
   }
 
   try {
-    const body = await issueBuiltinApiKey(backendUrl(settings));
+    const body = await issueBuiltinApiKey(backendUrl(settings), { signal: scope.signal, protocolVersion: settings.ai.builtinProtocolVersion });
+    if (scope.signal.aborted) return;
     settingsModal.updateSettings(
       (draft) => {
         const draftProvider = findBuiltinProvider(draft);
-        if (!draftProvider) return;
+        if (!draftProvider || backendUrl(draft) !== backendUrl(settings)) return;
         draftProvider.apiKey = body.apiKey;
+        draftProvider.builtinKeyBackend = scope.identity;
         draftProvider.builtinKeyExpiresAt = body.expiresAt;
         draftProvider.builtinShortId = body.shortId;
         draftProvider.builtinQuota = body.quota;
@@ -81,6 +87,7 @@ async function ensureBuiltinApiKeyInternal(settingsModal) {
       { notify: true, toast: false, closeModal: false }
     );
   } catch (error) {
+    if (scope.signal.aborted) return;
     console.warn("[threebox] built-in provider key issuance failed:", error);
     if (!provider.apiKey) {
       notifyBuiltinProviderUnavailable();
@@ -89,6 +96,7 @@ async function ensureBuiltinApiKeyInternal(settingsModal) {
 }
 
 let inFlightEnsurePromise = null;
+let inFlightSignal = null;
 
 /**
  * Public entry point for `ensureBuiltinApiKeyInternal` above — deduplicates concurrent callers
@@ -100,10 +108,13 @@ let inFlightEnsurePromise = null;
  * request (a second device registration attempt) instead of just waiting for the first one.
  */
 export function ensureBuiltinApiKey(settingsModal) {
-  if (!inFlightEnsurePromise) {
-    inFlightEnsurePromise = ensureBuiltinApiKeyInternal(settingsModal).finally(() => {
-      inFlightEnsurePromise = null;
+  const { signal } = builtinRequestScope.select(backendUrl(settingsModal.getSettings()));
+  if (!inFlightEnsurePromise || inFlightSignal !== signal) {
+    inFlightSignal = signal;
+    const pending = ensureBuiltinApiKeyInternal(settingsModal).finally(() => {
+      if (inFlightEnsurePromise === pending) inFlightEnsurePromise = null;
     });
+    inFlightEnsurePromise = pending;
   }
   return inFlightEnsurePromise;
 }
@@ -125,13 +136,15 @@ export async function refreshBuiltinQuota(settingsModal, options = {}) {
     return null;
   }
   const settings = settingsModal.getSettings();
+  const scope = builtinRequestScope.select(backendUrl(settings));
   const provider = findBuiltinProvider(settings);
-  if (!provider?.apiKey) {
+  if (!credentialForBackend(provider, backendUrl(settings))) {
     options.onStatus?.("unavailable");
     return provider?.builtinQuota || null;
   }
   try {
-    const body = await fetchBuiltinQuotaRaw(backendUrl(settings), provider.apiKey);
+    const body = await fetchBuiltinQuotaRaw(backendUrl(settings), provider.apiKey, { signal: scope.signal });
+    if (scope.signal.aborted) return null;
     const changed =
       JSON.stringify(body.quota) !== JSON.stringify(provider.builtinQuota) ||
       body.shortId !== provider.builtinShortId;
@@ -139,7 +152,7 @@ export async function refreshBuiltinQuota(settingsModal, options = {}) {
       settingsModal.updateSettings(
         (draft) => {
           const draftProvider = findBuiltinProvider(draft);
-          if (!draftProvider) return;
+          if (!draftProvider || backendUrl(draft) !== backendUrl(settings) || draftProvider.apiKey !== provider.apiKey) return;
           draftProvider.builtinQuota = body.quota;
           draftProvider.builtinShortId = body.shortId;
         },
@@ -149,6 +162,7 @@ export async function refreshBuiltinQuota(settingsModal, options = {}) {
     options.onStatus?.("fresh");
     return body.quota;
   } catch {
+    if (scope.signal.aborted) return null;
     options.onStatus?.("stale");
     return provider.builtinQuota || null;
   }

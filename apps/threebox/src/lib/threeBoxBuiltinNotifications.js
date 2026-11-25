@@ -1,5 +1,7 @@
 import { renderMarkdownToSafeHtml } from "./markdown.js";
 import { THREEBOX_BUILTIN_PROVIDER_TYPE } from "./threeBoxSettingsSchema.js";
+import { credentialForBackend } from "@threejson/host-kit/js/backendCredentialScope.js";
+import { builtinRequestScope } from "./threeBoxBuiltinProvider.js";
 
 const POLL_INTERVAL_MS = 5 * 60_000;
 const TOAST_DURATION_MS = 8_500;
@@ -67,7 +69,7 @@ export function createThreeBoxBuiltinNotifications(settingsProvider) {
     return {
       enabled: settings.general?.builtinNotificationsEnabled === true,
       base: String(settings.ai?.builtinBackendUrl || "https://api.threebox.org").replace(/\/$/, ""),
-      key: provider?.apiKey || ""
+      key: credentialForBackend(provider, settings.ai?.builtinBackendUrl)
     };
   }
 
@@ -84,10 +86,13 @@ export function createThreeBoxBuiltinNotifications(settingsProvider) {
     try {
       const response = await fetch(`${current.base}/v1/builtin-notifications/${encodeURIComponent(notification.id)}/read`, {
         method: "POST",
+        credentials: "omit",
+        redirect: "error",
+        signal: builtinRequestScope.select(current.base).signal,
         credentials: "include",
         headers: { Authorization: `Bearer ${current.key}` }
       });
-      if (!response.ok) return;
+      if (!response.ok || config().base !== current.base || config().key !== current.key) return;
       notification.read = 1;
       render();
     } catch {
@@ -203,16 +208,18 @@ export function createThreeBoxBuiltinNotifications(settingsProvider) {
   async function poll() {
     const version = ++pollVersion;
     const current = config();
+    const signal = builtinRequestScope.select(current.base).signal;
+    const isCurrent = () => started && version === pollVersion && !signal.aborted && config().base === current.base && config().key === current.key;
     if (!current.enabled || !current.key) {
       list = [];
       removeUi();
       return;
     }
     try {
-      const response = await fetch(`${current.base}/v1/builtin-notifications`, { credentials: "include", headers: { Authorization: `Bearer ${current.key}` } });
-      if (!response.ok || !started || version !== pollVersion) return;
+      const response = await fetch(`${current.base}/v1/builtin-notifications`, { credentials: "omit", redirect: "error", signal, headers: { Authorization: `Bearer ${current.key}` } });
+      if (!response.ok || !isCurrent()) return;
       const body = await response.json();
-      if (!started || version !== pollVersion) return;
+      if (!isCurrent()) return;
       list = Array.isArray(body.notifications) ? body.notifications : [];
       ensureUi();
       render();
@@ -229,8 +236,21 @@ export function createThreeBoxBuiltinNotifications(settingsProvider) {
     }
   }
 
+  function invalidateContext() {
+    pollVersion += 1;
+    list = [];
+    hasPolled = false;
+    seen.clear();
+    removeUi();
+    queueMicrotask(() => { if (started) void poll(); });
+  }
+
   return {
     start() {
+      if (typeof window !== "undefined") {
+        window.addEventListener("threebox-backend-changing", invalidateContext);
+        window.addEventListener("threebox-settings-scope-changed", invalidateContext);
+      }
       started = true;
       if (interval) clearInterval(interval);
       void poll();
@@ -238,7 +258,12 @@ export function createThreeBoxBuiltinNotifications(settingsProvider) {
     },
     refresh: poll,
     stop() {
+      if (typeof window !== "undefined") {
+        window.removeEventListener("threebox-backend-changing", invalidateContext);
+        window.removeEventListener("threebox-settings-scope-changed", invalidateContext);
+      }
       started = false;
+      list = [];
       pollVersion += 1;
       if (interval) clearInterval(interval);
       interval = null;

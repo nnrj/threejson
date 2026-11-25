@@ -69,7 +69,8 @@ import {
   updateThreeBoxSettings
 } from "./useThreeBoxSettings.js";
 import { cloneThreeBoxSettings } from "./lib/threeBoxSettingsStore.js";
-import { ensureBuiltinApiKey } from "./lib/threeBoxBuiltinProvider.js";
+import { ensureBuiltinApiKey, builtinRequestScope } from "./lib/threeBoxBuiltinProvider.js";
+import { credentialForBackend } from "@threejson/host-kit/js/backendCredentialScope.js";
 import { createThreeBoxBuiltinNotifications } from "./lib/threeBoxBuiltinNotifications.js";
 import { requestBuiltinNotificationConsent } from "./lib/threeBoxBuiltinNotificationConsentDialog.js";
 import { createThreeBoxSelfHostedSync } from "./lib/threeBoxSelfHostedSync.js";
@@ -381,7 +382,7 @@ export function App() {
   // Re-poll whenever the enable toggle flips so the bell reflects the new state promptly.
   useEffect(() => {
     void notificationsRef.current?.refresh();
-  }, [settings.general.builtinNotificationsEnabled]);
+  }, [settings.general.builtinNotificationsEnabled, settings.ai.builtinBackendUrl, settings.ai.providers]);
 
   // One-time consent prompt: after the built-in privacy agreement is accepted and no notification
   // decision has been recorded yet, ask once and persist the choice (matching the original's boot
@@ -454,6 +455,14 @@ export function App() {
   }, [toast]);
 
   const abortRef = useRef(null);
+  useEffect(() => {
+    const stopForBackend = () => {
+      abortRef.current?.abort(new DOMException("Backend changed", "AbortError"));
+      for (const controller of textureJobsByTurnIdRef.current.values()) controller.abort(new DOMException("Backend changed", "AbortError"));
+    };
+    window.addEventListener("threebox-backend-changing", stopForBackend);
+    return () => window.removeEventListener("threebox-backend-changing", stopForBackend);
+  }, []);
   const historyReplayVersionRef = useRef(0);
   const activeOutputStreamIdRef = useRef("");
   const rawOutputRef = useRef("");
@@ -727,7 +736,7 @@ export function App() {
     const mayUseBuiltin = provider.privacyAccepted === true;
     return {
       baseUrl: customUrl || (mayUseBuiltin ? String(bundle?.ai?.builtinBackendUrl || "").trim() : ""),
-      apiKey: customKey || (mayUseBuiltin ? String(builtin?.apiKey || "").trim() : "")
+      apiKey: customKey || (!customUrl && mayUseBuiltin && builtin?.builtinKeyBackend === String(bundle?.ai?.builtinBackendUrl || "").replace(/\/+$/, "") ? String(builtin?.apiKey || "").trim() : "")
     };
   }, [provider.privacyAccepted]);
 
@@ -1144,14 +1153,17 @@ export function App() {
       }
       await ensureBuiltinApiKey(threeBoxSettingsController);
       const fresh = (getThreeBoxSettings().ai.providers || []).find((p) => p.id === active.id);
-      const key = String(fresh?.apiKey || "").trim();
+      const key = credentialForBackend(fresh, settings.ai.builtinBackendUrl);
       if (!key) {
         return { ready: false, reason: "issue-failed" };
       }
+      const scope = builtinRequestScope.select(settings.ai.builtinBackendUrl);
+      const capabilities = (await fetchCreationCapabilities(settings.ai.builtinBackendUrl, { signal: scope.signal })).provider;
+      if (scope.signal.aborted) throw new DOMException("Backend changed", "AbortError");
       const builtinOptions = withBuiltinAiProviderAdapter({
         apiKey: key,
         baseUrl: settings.ai.builtinBackendUrl || undefined,
-        capabilities: (await fetchCreationCapabilities(settings.ai.builtinBackendUrl)).provider,
+        capabilities,
         thinkingPreference: settings.ai.thinkingPreference || "disabled"
       });
       return {

@@ -9,6 +9,8 @@
 /** The host-owned `provider` value both apps persist for the built-in trial service. The engine
  * deliberately does not know this identifier; `BUILTIN_AI_PROVIDER_ADAPTER` below supplies its
  * OpenAI-compatible transport contract at the application boundary. */
+import { createCommunityServiceClient } from "./communityServiceClient.js";
+
 export const BUILTIN_PROVIDER_TYPE = "threebox-builtin";
 
 export const DEFAULT_BUILTIN_BACKEND_URL = "https://api.threebox.org";
@@ -262,14 +264,27 @@ function normalizeBackendUrl(backendUrl) {
  * @param {string} backendUrl
  * @returns {Promise<{apiKey: string, expiresAt: number, deviceId: string, shortId: string, quota: {roundsUsed:number, roundsLimit:number, costUsedUsdCents:number, costLimitUsdCents:number}}>}
  */
-export async function issueBuiltinApiKey(backendUrl) {
+export async function issueBuiltinApiKey(backendUrl, options = {}) {
   const base = normalizeBackendUrl(backendUrl);
   if (!base) {
     throw new Error("Built-in provider backend URL is not configured.");
   }
   const deviceId = await computeDeviceFingerprint();
+  if (Number(options.protocolVersion) === 2) {
+    const client = createCommunityServiceClient({ baseUrl: base });
+    try {
+      const capabilities = await client.discover({ signal: options.signal });
+      if (capabilities.protocolVersion !== 2 || !capabilities.authentication?.modes?.includes("anonymous")) throw new Error("Backend does not support community protocol v2 anonymous credentials.");
+      return await client.requestJson("/v1/auth/issue", { method: "POST", signal: options.signal,
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ protocolVersion: 2, deviceId: options.clientId || deviceId, ts: Date.now(), nonce: crypto.randomUUID() }) });
+    } finally { client.dispose(); }
+  }
   const signed = await signIssueRequest(deviceId);
   const res = await fetch(`${base}/v1/auth/issue`, {
+    signal: options.signal,
+    credentials: "omit",
+    redirect: "error",
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(signed)
@@ -301,12 +316,15 @@ export async function issueBuiltinApiKey(backendUrl) {
  * @param {string} apiKey
  * @returns {Promise<{deviceId: string, shortId: string, banned: boolean, banReason: string|null, quota: object, keyExpiresAt: number}>}
  */
-export async function fetchBuiltinQuota(backendUrl, apiKey) {
+export async function fetchBuiltinQuota(backendUrl, apiKey, options = {}) {
   const base = normalizeBackendUrl(backendUrl);
   if (!base || !apiKey) {
     throw new Error("Built-in provider backend URL or API key is missing.");
   }
   const res = await fetch(`${base}/v1/quota`, {
+    signal: options.signal,
+    credentials: "omit",
+    redirect: "error",
     headers: { Authorization: `Bearer ${apiKey}` }
   });
   if (!res.ok) {

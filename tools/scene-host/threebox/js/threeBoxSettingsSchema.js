@@ -33,6 +33,7 @@ export const THREEBOX_SETTINGS_DEFAULTS = {
     // dedicated Cloudflare Worker subdomain rather than a path under the main site). Exposed as a
     // setting rather than hardcoded because ThreeBox is open source — anyone can run their own.
     builtinBackendUrl: DEFAULT_BUILTIN_BACKEND_URL,
+    builtinProtocolVersion: "1",
     selfName: "ThreeBox",
     // DeepSeek V4 enables high-effort hidden reasoning by default. Scene generation needs the
     // output budget for usable JSON, so keep thinking off unless the user deliberately opts in.
@@ -133,6 +134,7 @@ export const THREEBOX_SETTINGS_FIELDS = [
     placeholder: "https://api.threebox.org",
     testEndpoint: "builtinBackend"
   },
+  { section: "ai", path: "ai.builtinProtocolVersion", type: "select", label: "社区服务协议", hint: "旧服务选择 v1；声明支持新版公开协议的官方或自托管服务可选择 v2。普通聊天接口请使用自定义供应商。", options: [["1", "v1（兼容现有服务）"], ["2", "v2（能力发现与匿名凭据）"]] },
   { section: "ai", path: "ai.selfName", type: "text", label: "AI 自称" },
   {
     section: "ai",

@@ -13,7 +13,8 @@ import {
   persistThreeBoxSettings
 } from "./threeBoxSettingsStore.js";
 import { showToast } from "./threeBoxUiFeedback.js";
-import { getDisplayDeviceId, refreshBuiltinQuota } from "./threeBoxBuiltinProvider.js";
+import { getDisplayDeviceId, refreshBuiltinQuota, builtinRequestScope } from "./threeBoxBuiltinProvider.js";
+import { backendIdentity, clearBackendCredential } from "../../shared/js/backendCredentialScope.js";
 import { t } from "../../shared/i18n/index.js";
 import { isBuiltinPrivacyAccepted } from "../../shared/js/builtinProviderPrivacy.js";
 import { fetchCreationCapabilities } from "../../shared/js/creationTurnPolicy.js";
@@ -675,6 +676,12 @@ export function createThreeBoxSettingsModal(host = {}) {
   }
 
   function commitSettings(nextSettings, { notify = true, toast = true, closeModal = true } = {}) {
+    if (backendIdentity(settings?.ai?.builtinBackendUrl) !== backendIdentity(nextSettings?.ai?.builtinBackendUrl) || settings?.ai?.builtinProtocolVersion !== nextSettings?.ai?.builtinProtocolVersion) {
+      for (const provider of nextSettings?.ai?.providers || []) if (provider.provider === THREEBOX_BUILTIN_PROVIDER_TYPE) clearBackendCredential(provider);
+      builtinRequestScope.select(nextSettings?.ai?.builtinBackendUrl);
+      builtinRequestScope.reset();
+      window.dispatchEvent(new Event("threebox-backend-changing"));
+    }
     settings = cloneThreeBoxSettings(nextSettings);
     draft = cloneThreeBoxSettings(settings);
     persistThreeBoxSettings(settings);

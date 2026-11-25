@@ -30,6 +30,17 @@ import { EDITOR_SETTINGS_DEFAULTS } from "@threejson/host-kit/js/editorSettingsS
 import { t, initHostI18n } from "@threejson/host-kit/i18n/index.js";
 ```
 
+## Optional community service transport
+
+`js/communityServiceClient.js` (with TypeScript declarations) provides an explicitly configured
+HTTP transport for anonymous, API-key or host-owned authentication. It has no default official
+server, omits cookies, rejects redirects and cancels/isolates credentials when the backend changes.
+`js/backendCredentialScope.js` supports host-side backend-bound credential persistence.
+Ordinary AI providers continue to use the existing provider adapters; they do not need community
+quota, device or administration APIs. Neither module adds account/billing/deployment logic to Core.
+See the [public protocol](../../docs/dev/community-service-protocol.md) and
+[product boundaries](../../docs/dev/threebox-service-boundaries.md).
+
 ## Optional preview and creation-quality policies
 
 Core supplies numeric budgets, structured diagnostics and revision-bound reports, not product

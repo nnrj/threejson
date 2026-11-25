@@ -2,6 +2,7 @@ import { executeCommands, createCommandContext } from "threejson";
 import { prepareAiMediaTurn } from "../../shared/js/aiMediaRouting.js";
 import { getDeclaredProviderCapabilities } from "../../shared/js/creationTurnPolicy.js";
 import { isBuiltinPrivacyAccepted } from "../../shared/js/builtinProviderPrivacy.js";
+import { credentialForBackend } from "../../shared/js/backendCredentialScope.js";
 import {
   buildResultDigest as buildAiResultDigest,
   classifyAiTurnIntent,
@@ -47,7 +48,7 @@ export function resolveProviderOptions(settings, providerId) {
   }
   const options = {
     provider: provider.provider || "chatgpt",
-    apiKey: provider.apiKey || "",
+    apiKey: provider.provider === BUILTIN_PROVIDER_TYPE ? credentialForBackend(provider, settings?.ai?.builtinBackendUrl) : provider.apiKey || "",
     model: provider.model || undefined,
     capabilities: provider.provider === BUILTIN_PROVIDER_TYPE ? getDeclaredProviderCapabilities(settings?.ai?.builtinBackendUrl) : provider.capabilities || { inputModalities: ["text"] },
     thinkingPreference: settings?.ai?.thinkingPreference || "disabled",
@@ -80,7 +81,7 @@ export function resolveThreeBoxAgentOptions(settings = {}) {
     creationQuality: settings?.ai?.creationQuality || "quick",
     externalModelsEnabled: settings?.ai?.externalModelsEnabled !== false,
     modelServiceUrl: settings?.ai?.builtinBackendUrl,
-    modelServiceApiKey: isBuiltinPrivacyAccepted("threebox") ? settings?.ai?.providers?.find(p => p.provider === BUILTIN_PROVIDER_TYPE)?.apiKey : undefined,
+    modelServiceApiKey: isBuiltinPrivacyAccepted("threebox") ? credentialForBackend(settings?.ai?.providers?.find(p => p.provider === BUILTIN_PROVIDER_TYPE), settings?.ai?.builtinBackendUrl) : undefined,
     modelBudget: {
       maxTokens: Number(modelBudget.maxTokens) > 0 ? Number(modelBudget.maxTokens) : undefined,
       maxCost: Number(modelBudget.maxCost) > 0 ? Number(modelBudget.maxCost) : undefined,

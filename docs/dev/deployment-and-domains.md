@@ -1,5 +1,10 @@
 # Deployment surface and domain strategy
 
+> Product/backend boundaries updated 2026-11-25: see
+> [ThreeBox service boundaries](threebox-service-boundaries.md). Historical `servertmp/`
+> paths below describe an older layout; service repositories are now independent siblings.
+> Private backend deployment and migration instructions are maintained in their own repositories.
+
 ## Root site deployment toolchain — 2026-10-20
 
 The official site still serves the repository's static files with the root

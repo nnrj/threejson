@@ -12,10 +12,12 @@
 import { useCallback, useEffect, useState } from "react";
 import {
   BUILTIN_PROVIDER_TYPE,
-  issueBuiltinApiKey,
   getDisplayDeviceId,
   withBuiltinAiProviderAdapter
 } from "@threejson/host-kit/js/builtinAiProvider.js";
+import { backendIdentity, credentialForBackend } from "@threejson/host-kit/js/backendCredentialScope.js";
+import { ensureBuiltinApiKey } from "./lib/threeBoxBuiltinProvider.js";
+import { getThreeBoxSettings, threeBoxSettingsController } from "./useThreeBoxSettings.js";
 import {
   BUILTIN_PRIVACY_ACCEPTED,
   getBuiltinPrivacyDecision,
@@ -30,6 +32,11 @@ export function useAiProvider() {
   const [deviceId, setDeviceId] = useState("");
   const [issuing, setIssuing] = useState(false);
   const [issueError, setIssueError] = useState(null);
+  useEffect(() => {
+    const clear = () => { setBuiltinKey(null); setIssueError(null); };
+    window.addEventListener("threebox-backend-changing", clear);
+    return () => window.removeEventListener("threebox-backend-changing", clear);
+  }, []);
 
   useEffect(() => {
     void getDisplayDeviceId().then(setDeviceId);
@@ -50,15 +57,17 @@ export function useAiProvider() {
   /** Issues (once) the per-device trial key for the built-in backend. */
   const ensureBuiltinKey = useCallback(
     async (backendUrl) => {
-      if (builtinKey) {
-        return builtinKey;
-      }
+      const expected = backendIdentity(backendUrl);
+      if (expected !== backendIdentity(getThreeBoxSettings().ai.builtinBackendUrl)) return null;
       setIssuing(true);
       setIssueError(null);
       try {
-        const body = await issueBuiltinApiKey(backendUrl);
-        setBuiltinKey(body.apiKey);
-        return body.apiKey;
+        await ensureBuiltinApiKey(threeBoxSettingsController);
+        const current = getThreeBoxSettings();
+        if (expected !== backendIdentity(current.ai.builtinBackendUrl)) return null;
+        const key = credentialForBackend(current.ai.providers.find(p => p.provider === BUILTIN_PROVIDER_TYPE), backendUrl);
+        setBuiltinKey(key || null);
+        return key || null;
       } catch (error) {
         setIssueError(error);
         return null;
@@ -66,7 +75,7 @@ export function useAiProvider() {
         setIssuing(false);
       }
     },
-    [builtinKey]
+    []
   );
 
   /**

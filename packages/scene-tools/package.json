@@ -1,6 +1,6 @@
 {
   "name": "@threejson/scene-tools",
-  "version": "0.1.0-alpha.4",
+  "version": "0.1.0-alpha.5",
   "description": "Shared ThreeJSON scene sessions for Node CLI, MCP and opt-in browser verification.",
   "type": "module",
   "license": "MIT",
@@ -41,7 +41,7 @@
   "peerDependencies": {
     "threejson": "^0.1.0-alpha.12",
     "playwright": "^1.63.0",
-    "@threejson/media-kit": "^0.1.0-alpha.4"
+    "@threejson/media-kit": "^0.1.0-alpha.5"
   },
   "peerDependenciesMeta": {
     "playwright": {
