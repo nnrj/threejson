@@ -80,6 +80,7 @@ export async function createMediaProject(input, options = {}) {
     const factory = options.createScene || (await import("threejson/runtime")).createJsonScene;
     const runtime = await factory(descriptor, {
       ...options.runtimeOptions, canvas: sceneCanvas, viewportSize: { width, height }, timeline: false,
+      executionMode: options.executionMode === "export" ? "export" : "playback",
       previewPerformance: previewOptions,
       signal: options.signal ?? options.runtimeOptions?.signal,
       audioPlaybackPolicy: { paused: true, masterVolume: 0 },

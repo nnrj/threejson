@@ -69,7 +69,13 @@ Implementation: `buildEditorRuntimeConfig` / `buildPlayerRuntimeConfig` ([`tools
 | **B. Load policy** | `createJsonScene` options | `autoFillLights`, `autoFitCamera` (auto/off/prompt) |
 | **C. Explicit override** | Separate checkbox + hint | `deployAutoFitOverrideExplicitCamera`, `overrideSceneRenderLoop` (overrides JSON fps/lowFps) |
 
-Note: `earlyRenderWhileLoading` is a host UX switch (default on); controls whether renderLoop starts during load without changing persisted JSON.
+`earlyRenderWhileLoading` is a host setting (default on). On first open the editor paints a non-interactive preview as batches arrive, without starting playback or postprocessing. Replacements keep the previous scene visible until commit. Turning off the preview does not change persisted JSON. The player can still start its render loop during loading.
+
+- First previews pass a fallback `defaultDeployScheduler` to `createJsonScene`. Explicit `sceneConfig.deployScheduler` wins, including `mode: "immediate"` and `enabled: false`. Intermediate frames appear only if loading spans frames.
+- `executionMode` is a runtime option, not a document field. The editor and ordinary scene cards use `"interactive"`: timeline targets are still validated, but the loader does not wait for all textures. Demand views redraw as maps arrive. Failed HTML/image panels can fall back to text unless marked `required: true`. Ordinary external models can leave an empty group only when explicitly marked `required: false`. Diagnostics and source descriptors are preserved.
+- `"playback"` and `"export"` await resource readiness. Export does not autoplay. With `timeline: false` the host owns timeline attachment and readiness checks, as in media-kit. Omitting the mode preserves existing behavior. Static 3D scenes require no video modules.
+
+Local regression: run `node tools/dev/verify-scene-loading.mjs` from the repository root with project dependencies and a browser installed. Set `THREEJSON_BROWSER` to override the Chromium executable.
 
 Do not add a “replace JSON” checkbox for every `sceneConfig` field. Future category toggles: [`lab/sysconfig-sceneconfig-settings-memo.md`](../../lab/sysconfig-sceneconfig-settings-memo.md) (**not implemented in this release**).
 

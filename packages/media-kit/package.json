@@ -1,6 +1,6 @@
 {
   "name": "@threejson/media-kit",
-  "version": "0.1.0-alpha.5",
+  "version": "0.1.0-alpha.6",
   "description": "Optional deterministic ThreeJSON composition, image, GIF and video export.",
   "type": "module",
   "types": "./js/index.d.ts",
@@ -25,8 +25,8 @@
     "gifenc": "^1.0.3"
   },
   "peerDependencies": {
-    "threejson": "^0.1.0-alpha.12",
-    "@threejson/audio-kit": "^0.1.0-alpha.5",
+    "threejson": "^0.1.0-alpha.13",
+    "@threejson/audio-kit": "^0.1.0-alpha.6",
     "three": ">=0.179.0"
   },
   "devDependencies": {

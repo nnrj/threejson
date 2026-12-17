@@ -509,7 +509,7 @@ function deployCanonicalRecord(overlayRoot, record, ctx) {
     return;
   }
   if (objType === "infopanel") {
-    return deployInfoPanel(overlayRoot, record);
+    return deployInfoPanel(overlayRoot, record, { runtimeScope: ctx.scene, signal: ctx.signal, allowFallback: ctx.allowResourceFallback });
   }
   if (objType === "text") {
     return ctx.awaitTextDeploy
@@ -662,7 +662,7 @@ function deployOneCanonicalRecordSync(overlayRoot, record, ctx) {
  * @param {object} ctx
  * @returns {void|Promise<void>}
  */
-function deployOneCanonicalRecord(overlayRoot, record, ctx) {
+function deployOneCanonicalRecord(overlayRoot, record, ctx, finalAttempt = true) {
   const lifecycleCtx = ctx?.objectLifecycle ?? null;
   const runDeploy = () => {
     if (getCanonicalDeploymentPhase(record) === 3) {
@@ -675,9 +675,18 @@ function deployOneCanonicalRecord(overlayRoot, record, ctx) {
           return deploySubSceneChildren(overlayRoot, record, ctx, deployOneCanonicalRecordSync);
         });
       }
+      // Only explicitly nonessential models can fall back. A rejected hook,
+      // invalid descriptor or unsupported model format is not a missing asset.
+      let unavailable = false;
       return loadExternalModelAsync(record, scene, {
         camera: ctx.camera ?? null,
-        scene
+        scene, signal: ctx.signal,
+        onResourceError: () => { unavailable = true; }
+      }).catch(error => {
+        ctx.signal?.throwIfAborted();
+        if (!unavailable || !finalAttempt || !ctx.allowResourceFallback || record.required !== false || error?.name === "AbortError") throw error;
+        // Retain the authoring descriptor, transform and ID for retry or edits.
+        runWithRuntimeContextScope(scene, () => overlayRoot.add(createGroup(record)));
       }).then(() => {
         return deploySubSceneChildren(overlayRoot, record, ctx, deployOneCanonicalRecordSync);
       });
@@ -968,7 +977,9 @@ function buildDeployContext(normalized, options = {}, runtimeHints = {}) {
     camera: runtimeHints.camera ?? null,
     renderer: runtimeHints.renderer ?? null,
     objectLifecycle,
-    ...(options.context && typeof options.context === "object" ? options.context : {})
+    ...(options.context && typeof options.context === "object" ? options.context : {}),
+    allowResourceFallback: options.executionMode === "interactive" && options.strict !== true,
+    signal: options.signal ?? options.context?.signal
   };
 }
 
@@ -1019,15 +1030,18 @@ async function runCanonicalObjectDeploy(overlayRoot, normalized, options = {}, r
   const ctx = buildDeployContext(normalized, options, runtimeHints);
   ctx.awaitTextDeploy = true;
   const records = filterNonPassRecords(normalized.objectList);
+  // A host can yield during a first preview without rewriting the document
+  // or overriding an explicit scene policy (including mode: "immediate").
+  const deployConfig = { deployScheduler: normalized.sceneConfig?.deployScheduler ?? options.defaultDeployScheduler };
   const jobs = buildDeployJobs(
     records,
-    (record) => deployOneCanonicalRecord(overlayRoot, record, ctx),
+    (record, finalAttempt) => deployOneCanonicalRecord(overlayRoot, record, ctx, finalAttempt),
     getCanonicalDeploymentPhase,
-    normalized.sceneConfig ?? {}
+    deployConfig
   );
   const schedulerConfig = schedulerHints.forceImmediate
     ? { mode: "immediate" }
-    : resolveDeploySchedulerConfig(normalized.sceneConfig);
+    : resolveDeploySchedulerConfig(deployConfig);
   const bus = options._lifecycleBus ?? null;
   const lifecycleBaseCtx = options._lifecycleBaseCtx ?? null;
   let onProgress = null;
@@ -1035,14 +1049,16 @@ async function runCanonicalObjectDeploy(overlayRoot, normalized, options = {}, r
     onProgress = bus.createDeployProgressEmitter(lifecycleBaseCtx);
   }
   if (schedulerConfig.mode === "immediate") {
-    await runDeployJobs(jobs, { onProgress });
+    await runDeployJobs(jobs, { onProgress, signal: options.signal });
     return;
   }
   // Pass overlayRoot (the scene) as runtimeScope: without it this falls back to
   // resolveRuntimeContext's lastAttachedContext heuristic, which can resolve to a
   // sibling scene's deployScheduler store if another createJsonScene call attaches
   // its own context in between (multi-canvas pages). See core/runtime/runtimeContext.js.
-  await runDeployJobsScheduled(jobs, schedulerConfig, { onProgress }, overlayRoot);
+  await runDeployJobsScheduled(jobs, schedulerConfig, {
+    onProgress, signal: options.signal, offline: options.executionMode === "export"
+  }, overlayRoot);
 }
 
 function deployCanonicalObjectList(overlayRoot, normalized, options = {}, runtimeHints = {}) {
@@ -1319,10 +1335,10 @@ function assertSimpleSceneHasNoAsyncOptionalCapabilities(payload) {
 }
 
 function buildRuntimeCreationOptions(normalized, options, lifecycleBus, runtimeFactory) {
-  const mergedRenderLoopConfig = resolveRenderLoopFpsPolicy(
-    normalized.renderLoopConfig || {},
-    options.renderLoopUserPolicy || {}
-  );
+  // FPS policy only resolves fps/lowFps. Preserve scheduleMode, renderMode,
+  // updateAnimations and other independent loop settings.
+  const loop = normalized.renderLoopConfig ?? {};
+  const mergedRenderLoopConfig = { ...loop, ...resolveRenderLoopFpsPolicy(loop, options.renderLoopUserPolicy) };
   const sizeHint = {
     width: options.viewportSize?.width || normalized.canvasWidth || options.canvas?.clientWidth || getWindowSizeFallback().width,
     height: options.viewportSize?.height || normalized.canvasHeight || options.canvas?.clientHeight || getWindowSizeFallback().height
@@ -1447,6 +1463,8 @@ function attachLifecycleBusToRuntime(runtime, bus, runtimeCtx) {
     return;
   }
   runtime.lifecycleBus = bus;
+  // Once creation returns, late texture decodes must also wake demand-driven views.
+  if (runtimeCtx) runtimeCtx.invalidate = runtime.invalidate;
   const innerDispose = typeof runtime.dispose === "function" ? runtime.dispose.bind(runtime) : null;
   runtime.dispose = () => {
     bus.emitLoadSync(TEARDOWN_PHASE.beforeDispose, createSceneLifecycleContext(TEARDOWN_PHASE.beforeDispose, {
@@ -1485,32 +1503,25 @@ function emitSyncLoadPhase(bus, phase, ctx) {
   bus.emitLoadSync(phase, { ...ctx, phase });
 }
 
-/**
- * Create the Scene for full JSON; when canvas is passed, also create the runtime.
- * @param {object} payload
- * @param {{
- *   canvas?: HTMLCanvasElement,
- *   composer?: *,
- *   beforeFrame?: (ctx: object) => void,
- *   beforeRender?: (ctx: object) => void,
- *   afterRender?: (ctx: object) => void,
- *   onSceneReady?: (ctx: object) => void|Promise<void>,
- *   onRuntimeReady?: (ctx: object) => void|Promise<void>,
- *   onDeployProgress?: (ctx: object) => void,
- *   lifecycle?: object,
- *   pluginHost?: object,
- *   resetScene?: boolean,
- *   context?: object,
- *   autoFillLights?: boolean,
- *   fillLightsWhenExplicitEmpty?: boolean,
- *   autoFillCamera?: boolean,
- *   autoFitCamera?: boolean,
- *   autoFitCameraMode?: 'positionAndTarget'|'targetOnly',
- *   autoFillSceneBackground?: boolean,
- *   assetGateway?: { enabled?: boolean, baseUrl?: string, endpoint?: string, resolveUrl?: (url: string, context: object) => string },
- *   extentInclude?: { objTypes?: string[], threeJsonIds?: string[], listNames?: string[] }
- * }} [options]
- */
+async function prepareScenePlayback(runtime, payload, normalized, options) {
+  options.signal?.throwIfAborted();
+  // A media host which owns its clock attaches the timeline itself.
+  if (options.timeline === false) return;
+  const { executionMode, signal } = options;
+  if (!payload.timeline) {
+    if (executionMode === "export" || executionMode === "playback" || (executionMode === "interactive" && options.strict === true)) {
+      const { prepareTimelineResources } = await import("../timeline/playback.js");
+      await prepareTimelineResources(runtime, { signal });
+    }
+    return;
+  }
+  const { attachSceneTimeline } = await import("../timeline/playback.js");
+  await attachSceneTimeline(runtime, payload.timeline, {
+    signal, executionMode, strict: options.strict,
+    autoPlay: executionMode !== "export" && (options.timelineAutoPlay ?? normalized.renderLoopConfig?.autoStart !== false)
+  });
+}
+
 function normalizeScenePayloadWithRuntimeDefaults(payload, options = {}) {
   const runtimeOptions = mergeRuntimeDefaultOptions(payload, options);
   const normalizeOpts = {};
@@ -1539,7 +1550,40 @@ function resolveRuntimeLoadOptions(normalized, callerOptions = {}) {
   return mergeRuntimeDefaultOptions(payload, callerOptions);
 }
 
+/**
+ * Create the Scene for full JSON; when canvas is passed, also create the runtime.
+ * @param {object} payload
+ * @param {{
+ *   canvas?: HTMLCanvasElement,
+ *   composer?: *,
+ *   beforeFrame?: (ctx: object) => void,
+ *   beforeRender?: (ctx: object) => void,
+ *   afterRender?: (ctx: object) => void,
+ *   onSceneReady?: (ctx: object) => void|Promise<void>,
+ *   onRuntimeReady?: (ctx: object) => void|Promise<void>,
+ *   onDeployProgress?: (ctx: object) => void,
+ *   defaultDeployScheduler?: object,
+ *   strict?: boolean,
+ *   timeline?: boolean,
+ *   timelineAutoPlay?: boolean,
+ *   executionMode?: "interactive"|"playback"|"export",
+ *   signal?: AbortSignal,
+ *   lifecycle?: object,
+ *   pluginHost?: object,
+ *   resetScene?: boolean,
+ *   context?: object,
+ *   autoFillLights?: boolean,
+ *   fillLightsWhenExplicitEmpty?: boolean,
+ *   autoFillCamera?: boolean,
+ *   autoFitCamera?: boolean,
+ *   autoFitCameraMode?: 'positionAndTarget'|'targetOnly',
+ *   autoFillSceneBackground?: boolean,
+ *   assetGateway?: { enabled?: boolean, baseUrl?: string, endpoint?: string, resolveUrl?: (url: string, context: object) => string },
+ *   extentInclude?: { objTypes?: string[], threeJsonIds?: string[], listNames?: string[] }
+ * }} [options]
+ */
 async function createJsonScene(payload, options = {}) {
+  options.signal?.throwIfAborted();
   if (payload?.documentType === "composition") throw Object.assign(new Error("A composition requires a composition runtime; this API loads one scene."), { code: "COMPOSITION_REQUIRES_MEDIA_RUNTIME" });
   const preparation = await ensureOptionalSceneCapabilitiesForPayload(payload, options);
   options = { ...options, preparedBufferReferences: preparation.bufferReferences };
@@ -1657,10 +1701,7 @@ async function createJsonScene(payload, options = {}) {
 
     deployed.runtimeContext = runtimeCtx;
     attachLifecycleBusToRuntime(deployed, bus, runtimeCtx);
-    if (payload?.timeline && options.timeline !== false) {
-      const { attachSceneTimeline } = await import("../timeline/playback.js");
-      await attachSceneTimeline(deployed, payload.timeline, { signal: options.signal, autoPlay: options.timelineAutoPlay ?? normalized.renderLoopConfig?.autoStart !== false });
-    }
+    await prepareScenePlayback(deployed, payload, normalized, options);
     return deployed;
   } catch (error) {
     runtimeCtx.dispose();
@@ -1878,6 +1919,7 @@ function createJsonSceneSimple(payload, options = {}) {
  * @param {{ resetScene?: boolean, context?: object }} [options]
  */
 async function deployJsonScene(target, payload, options = {}) {
+  options.signal?.throwIfAborted();
   if (payload?.documentType === "composition") throw Object.assign(new Error("A composition cannot be deployed as one scene."), { code: "COMPOSITION_REQUIRES_MEDIA_RUNTIME" });
   const targetBackend = rendererBackendForTarget(target);
   const preparation = await ensureOptionalSceneCapabilitiesForPayload(payload, options);
@@ -1909,10 +1951,7 @@ async function deployJsonScene(target, payload, options = {}) {
     resolveRuntimeLoadOptions(normalized, options)
   );
   await runScenePostLoadIntroIfConfigured(normalized, options);
-  if (payload.timeline && options.timeline !== false && runtime.renderLoop) {
-    const { attachSceneTimeline } = await import("../timeline/playback.js");
-    await attachSceneTimeline(runtime, payload.timeline, { signal: options.signal, autoPlay: options.timelineAutoPlay ?? normalized.renderLoopConfig?.autoStart !== false });
-  }
+  if (runtime.renderLoop || options.executionMode) await prepareScenePlayback(runtime, payload, normalized, options);
   return deployed;
 }
 

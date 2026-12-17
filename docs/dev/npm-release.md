@@ -34,9 +34,9 @@ AI 操作协议新增 `threejson/operations`、`threejson/query` 及 `@threejson
 11. `@threejson/react-scene-agent`；
 12. `@threejson/react-ui`。
 
-`threejson` 必须先于依赖它的 packages 发布。发布工具会在继续发布 packages 前确认固定版本的
-`threejson/runtime` 已经能从 jsDelivr 访问。只有工具输出“现在可以部署 Shower”后，才应部署
-包含新版下载模板的 Shower。
+`threejson` 必须先于依赖它的 packages 发布。发布工具会先确认 npm registry 已提供根包，
+默认还会验证固定版本的 `threejson/runtime` 可从 jsDelivr 访问。如本机无法访问 CDN，可显式
+使用 `--defer-cdn` 先完成 npm 发包。**固定 URL 验证通过前不要推送触发含新版下载模板的站点部署。**
 
 ## 不可破坏的版本原则
 
@@ -83,6 +83,7 @@ npm run release:preflight
 npm run release:test
 npm run release:pack
 npm run release:publish
+npm run release:cdn
 npm run release:tag
 npm run release:all
 ```
@@ -121,8 +122,8 @@ npm run release:tag
 git push --follow-tags
 ```
 
-如果 GitHub 分支推送会自动触发网站或 Shower 部署，务必在 `release:publish` 完成 CDN
-验证后再执行最后的 `git push`。发布脚本不会自行部署网站。
+如果 GitHub 分支推送会自动触发网站或 Shower 部署，务必在 CDN 验证通过后再执行最后的
+`git push`。发布脚本不会自行部署网站。
 
 ## 版本同步
 
@@ -249,14 +250,58 @@ npm run release:publish
 4. 要求输入 `PUBLISH`；
 5. 按依赖顺序发布；
 6. 在 `threejson` 发布后检查 npm registry；
-7. 轮询固定版本的 jsDelivr `core/runtime.js`，确认其中存在 `createJsonScene`；
-8. CDN 就绪后继续发布 packages。
+7. 默认轮询固定版本的 jsDelivr `core/runtime.js`，确认其中存在 `createJsonScene`；
+8. CDN 就绪或显式推迟 CDN 检查后继续发布 packages。
 
 预发布版本默认使用 npm `alpha` dist-tag；稳定 assets 使用正常稳定标签。可以覆盖预发布标签：
 
 ```powershell
 npm run release:publish -- --tag beta
 ```
+
+### 让默认安装获得新版
+
+默认发布会移动预发布包的 `alpha` 标签，**不会自动移动 `latest`**。若希望不指定版本的
+`npm install threejson` 默认安装本次根包，在发包成功、核对根包版本后单独执行：
+
+```powershell
+$threejsonVersion = (Get-Content -Raw package.json | ConvertFrom-Json).version
+npm view "threejson@$threejsonVersion" version --prefer-online
+# 先确认输出是本次要设为默认值的版本
+npm dist-tag add "threejson@$threejsonVersion" latest
+npm view threejson dist-tags --prefer-online
+```
+
+该操作只改根包的标签，不重发、不改组件标签。不要为此给整批发布加 `--tag latest`。
+已锁定精确版本的下游项目需要另行更新依赖和锁文件。
+
+### npm 正常、jsDelivr 不通
+
+如果看到 `ECONNRESET`、`ETIMEDOUT` 或网络超时，先区分 npm 与 CDN。下面的只读命令
+检查**本地 package.json 当前版本**的固定链接，不登录、不打包、不发包。若新版本尚未发布，
+该版本的 CDN 链接通常还不可用。
+
+```powershell
+npm run release:cdn -- --cdn-timeout 15
+```
+
+只想先完成 npm 发包时，按当前进度**选一条**，不要顺序执行：
+
+```powershell
+# 本轮尚未升版本：一键升级、预检、测试、打包、发布
+npm run release:all -- --defer-cdn
+
+# 已升级、测试、打包，但尚未发布
+npm run release:publish -- --defer-cdn
+
+# 同一轮在 npm 上传或 CDN 等待期间中断，源码和版本均未变化
+npm run release:publish -- --resume --defer-cdn
+```
+
+推迟检查不跳过根包的 npm 可见性检查，也不放宽同版本内容校验。发包完成后，换到能访问
+jsDelivr 的网络，运行 `npm run release:cdn`。如果已发完，本阶段只需重试验证，不再重复发包。
+提交源码与版本文件后运行 `npm run release:tag`，它仍强制核对全部 npm 包和 CDN。
+成功后再推送。若 npm 登录过期，用 `npm login` 重新登录后按上面的中断分支续发。
 
 CDN 默认最多等待 180 秒，可调整：
 
@@ -329,7 +374,7 @@ git push origin refs/tags/v0.1.0-alpha.10
 npm run release:all
 ```
 
-它会依次执行版本升级、联网预检、测试、打包、npm 发布和 CDN 验证。预检失败会在全量测试
+默认依次执行版本升级、联网预检、测试、打包、npm 发布和 CDN 验证。预检失败会在全量测试
 和打包前停止，保留已同步的版本文件；修正问题后可分步继续，不必再次递增版本。
 为了避免脚本擅自创建提交或修改
 Git 历史，一键流程不会自动 `git commit`、创建 tag 或推送 GitHub。完成后应检查并提交版本

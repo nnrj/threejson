@@ -6,6 +6,7 @@ import {
   assertMatchingPackageIntegrity,
   assertThreejsonPackMetadata,
   buildPublishPlan,
+  main,
   nextPatch,
   nextPrerelease,
   resolveNpmInvocation,
@@ -17,6 +18,7 @@ import {
   threejsonRuntimeCdnUrl,
   validateReleaseState,
   verifyExistingPackage,
+  verifyRuntimeBeforePackages,
   waitForThreejsonRuntimeCdn
 } from "../tools/dev/release/threejson-release.mjs";
 
@@ -137,6 +139,36 @@ test("CDN gate checks the immutable runtime URL and waits until its export is vi
   assert.equal(result.attempt, 2);
 });
 
+test("a deferred CDN check does not bypass registry visibility or release tag checks", async () => {
+  const versions = [];
+  const version = "0.1.0-alpha.13";
+  const deferred = { "defer-cdn": true };
+  const checks = {
+    registry: async (name, target) => versions.push(name + "@" + target),
+    cdn: async () => { throw new Error("ECONNRESET"); }
+  };
+  await assert.rejects(verifyRuntimeBeforePackages(version, {}, checks), /ECONNRESET[\s\S]+--resume/);
+  await verifyRuntimeBeforePackages(version, deferred, checks);
+  assert.deepEqual(versions, [`threejson@${version}`, `threejson@${version}`]);
+  await assert.rejects(verifyRuntimeBeforePackages(version, deferred, {
+    ...checks, registry: async () => { throw new Error("registry unavailable"); }
+  }), /registry unavailable/);
+  for (const command of ["tag", "cdn"]) {
+    await assert.rejects(main([command, "--defer-cdn"]), /仅可用于 publish/);
+  }
+  await assert.rejects(main(["all", "--defer-cdn=false"]), /不接受值/);
+  await assert.rejects(main(["all", "--cdn-timeout", "0"]), /必须是大于 0/);
+});
+
+test("a CDN connection error is distinct from an unpublished package", async () => {
+  let clock = 0;
+  await assert.rejects(waitForThreejsonRuntimeCdn("0.1.0-alpha.12", {
+    timeoutMs: 10, intervalMs: 10, now: () => clock,
+    sleep: async milliseconds => { clock += milliseconds; },
+    fetchImpl: async () => { throw new TypeError("fetch failed", { cause: { code: "ECONNRESET" } }); }
+  }), /ECONNRESET[\s\S]+release:cdn/);
+});
+
 test("release state keeps package versions, peer ranges and CDN pins aligned", () => {
   const result = validateReleaseState();
   assert.deepEqual(result.problems, []);
@@ -146,6 +178,7 @@ test("release state keeps package versions, peer ranges and CDN pins aligned", (
 test("root package exposes the post-publish Git tag command", async () => {
   const { default: manifest } = await import("../package.json", { with: { type: "json" } });
   assert.equal(manifest.scripts["release:tag"], "node tools/dev/release/threejson-release.mjs tag");
+  assert.equal(manifest.scripts["release:cdn"], "node tools/dev/release/threejson-release.mjs cdn");
   assert.equal(manifest.scripts["release:preflight"], "node tools/dev/release/threejson-release.mjs preflight");
 });
 

@@ -22,6 +22,7 @@ export function describeSceneDiagnostic(item) {
   const labels = {
     TEXT_SDF_FALLBACK: en ? "SDF font unavailable; using local text. The original font can be retried on reload." : "SDF 字体暂不可用，已使用本地文字；重新加载时仍会尝试原字体。",
     TEXTURE_RESOURCE_FAILED: en ? "Texture unavailable; the previous map or base material is retained." : "纹理未能加载，已保留原贴图或基础材质。",
+    INFO_PANEL_RESOURCE_FAILED: en ? "Panel unavailable; showing plain text. Reload to retry the original resource." : "信息面板未能加载，已用纯文字预览。重新加载时会重试原资源。",
     BACKDROP_RESOURCE_FAILED: en ? "Background/environment unavailable; the previous value is retained." : "背景或环境贴图未能加载，已保留原设置。",
     MODEL_RESOURCE_FAILED: en ? "An imported model resource is unavailable." : "导入模型的部分资源未能加载。",
     GEOMETRY_MAIN_THREAD_FALLBACK: en ? "Worker unavailable; geometry was computed locally on the main thread." : "Worker 不可用，几何已改用本地主线程计算。"

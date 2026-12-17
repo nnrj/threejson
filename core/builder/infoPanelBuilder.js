@@ -486,8 +486,24 @@ function setInfoPanelTexture(infoPanel, texture) {
 	if (texture) applyUiTextureSampling(texture, infoPanel);
 }
 
+function panelFallback(infoPanel, options, error, text) {
+	options.signal?.throwIfAborted();
+	options.runtimeScope.signal?.throwIfAborted();
+	if (!options.allowFallback || infoPanel.required === true || error?.name === "AbortError") throw error;
+	options.runtimeScope.diagnostics?.report({
+		code: "INFO_PANEL_RESOURCE_FAILED", objectId: infoPanel.threeJsonId,
+		message: "Panel unavailable; using a plain text preview."
+	});
+	// Only the texture changes. Keep the original HTML/image in the descriptor.
+	const plain = typeof text === "string" ? text.trim() : "";
+	const texture = createTextTexture({ ...infoPanel, text: plain || infoPanel.label || infoPanel.name || "" });
+	setInfoPanelTexture(infoPanel, texture);
+	return texture;
+}
+
 /** Render HTML in `infoPanel.text` to texture via html2canvas. */
-function renderHtmlTexture(infoPanel, runtimeScope) {
+function renderHtmlTexture(infoPanel, options) {
+	const { runtimeScope, signal } = options;
 	const canvasSize = getTextCanvasSize(infoPanel);
 	const borderRadius = resolveBorderRadius(infoPanel);
 	const panelOpacity = resolvePanelOpacity(infoPanel);
@@ -517,21 +533,33 @@ function renderHtmlTexture(infoPanel, runtimeScope) {
 	}
 	document.body.appendChild(parentDiv);
 
-	const html2canvasOptions = borderRadius > 0 ? { backgroundColor: null } : undefined;
+	const html2canvasOptions = {
+		...(borderRadius > 0 ? { backgroundColor: null } : {}),
+		// html2canvas clones the entire owner document by default. Keep the
+		// stylesheets and this panel, not the host UI, WebGL canvases or peers.
+		ignoreElements: node => node.parentNode === document.body && node !== parentDiv
+			&& node.tagName !== "STYLE" && node.tagName !== "LINK"
+	};
 	const loadId = `infoPanelHtml:${guid()}`;
 	loadingManager.itemStart(loadId);
 
 	return runHtmlTextureJob(async () => {
-		// Keep this literal dynamic import visible to bundlers so an installed optional peer is
-		// emitted as a lazy chunk instead of surviving in production as an unresolved bare import.
-		const html2canvasModule = await import("html2canvas-pro");
-		const html2canvas = html2canvasModule.default || html2canvasModule;
-		if (typeof html2canvas !== "function") {
-			throw new Error(
-				"ThreeJSON HTML infoPanel requires the optional peer: npm install html2canvas-pro"
-			);
+		signal?.throwIfAborted();
+		runtimeScope.signal?.throwIfAborted();
+		let canvas;
+		try {
+			const html2canvasModule = await import("html2canvas-pro");
+			const html2canvas = html2canvasModule.default || html2canvasModule;
+			if (typeof html2canvas !== "function") {
+				throw new Error("ThreeJSON HTML infoPanel requires the optional peer: npm install html2canvas-pro");
+			}
+			signal?.throwIfAborted();
+			canvas = await html2canvas(parentDiv, html2canvasOptions);
+		} catch (error) {
+			return panelFallback(infoPanel, options, error, parentDiv.textContent);
 		}
-		const canvas = await html2canvas(parentDiv, html2canvasOptions);
+		signal?.throwIfAborted();
+		runtimeScope.signal?.throwIfAborted();
 		const texture = trackDisposableResource(new THREE.CanvasTexture(canvas));
 		const width = canvas.width || infoPanel.panelWidth;
 		const height = canvas.height || infoPanel.panelHeight;
@@ -564,7 +592,10 @@ async function resolveInfoPanelTexture(infoPanel, options = {}) {
 
 	if (type === 'img') {
 		let texture = trackDisposableResource(requestTexture(infoPanel.text, { runtimeScope: scope, signal }));
-		try { await whenTextureReady(texture); } catch (error) { texture.dispose(); throw error; }
+		try { await whenTextureReady(texture); } catch (error) {
+			texture.dispose();
+			return panelFallback(infoPanel, { ...options, runtimeScope: scope, signal }, error, infoPanel.alt);
+		}
 		const panelOpacity = resolvePanelOpacity(infoPanel);
 		if (panelOpacity < 1 && !resolveOpacityByPanel(infoPanel)) {
 			const source = texture;
@@ -577,7 +608,7 @@ async function resolveInfoPanelTexture(infoPanel, options = {}) {
 	}
 
 	if (type === 'html') {
-		const texture = await renderHtmlTexture(infoPanel, scope);
+		const texture = await renderHtmlTexture(infoPanel, { ...options, runtimeScope: scope, signal });
 		if (signal?.aborted) { texture.dispose(); signal.throwIfAborted(); }
 		return texture;
 	}

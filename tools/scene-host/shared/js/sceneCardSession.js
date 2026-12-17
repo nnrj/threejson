@@ -3,6 +3,7 @@ import { createRuntimeSceneSession, createSceneOperationService, defaultSceneOpe
 import { captureSceneCardPreview } from "./sceneViewportPool.js";
 import { sceneHostGeometryCompiler } from "./sceneGeometryCompiler.js";
 import { createHostPreviewPerformance } from "./previewPerformancePolicy.js";
+import { loadWithScenePreview } from "./sceneLoadingPreview.js";
 
 // Route serialized history without parsing/copying every dormant dense scene.
 // Only a root-level key counts; a label, nested scene or quoted example cannot
@@ -92,7 +93,12 @@ function createSceneOnlyCardSession(options = {}) {
         ...options.previewPolicyOptions,
         onChange: event => { options.previewPolicyOptions?.onChange?.(event); options.onPreviewPerformanceChanged?.(event.mode); }
       });
-      return create(document, { ...runtimeOptions, ...configuration, previewPerformance: performancePolicy, canvas: runtimeOptions.canvas, signal: runtimeOptions.signal });
+      const load = { executionMode: "interactive", ...runtimeOptions, ...configuration, previewPerformance: performancePolicy, canvas: runtimeOptions.canvas, signal: runtimeOptions.signal };
+      if (!session?.runtime && load.executionMode === "interactive" &&
+          options.earlyRenderWhileLoading !== false && load.earlyRenderWhileLoading === true) {
+        return loadWithScenePreview(opts => create(document, opts), load);
+      }
+      return create(document, load);
     },
     onRuntimeChanged: (next, previous) => {
       unsubscribeDiagnostics?.(); unsubscribeDiagnostics = null;
@@ -227,7 +233,7 @@ export function createSceneCardViewport(mount, options = {}) {
   canvas.width = width; canvas.height = height; mount.appendChild(canvas);
   return {
     canvas,
-    options: { viewportSize: { width, height } },
+    options: { viewportSize: { width, height }, earlyRenderWhileLoading: options.earlyRenderWhileLoading !== false },
     commit(runtime) {
       canvas.style.visibility = "visible"; canvas.style.pointerEvents = "auto";
       options.onCanvasChanged?.(canvas); runtime.resize?.({ width, height }); runtime.renderOnce?.();

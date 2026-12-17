@@ -234,8 +234,11 @@ function createRenderLoop(options = {}){
 		}
 		if(resolveScheduleMode(config) === 'continuous'){
 			scheduleNextFrame();
+			renderOnce(now);
+		} else if(!renderOnce(now)){
+			// A frame rate cap must not swallow the only pending demand frame.
+			scheduleNextFrame();
 		}
-		renderOnce(now);
 	}
 
 	function resize(size = {}){

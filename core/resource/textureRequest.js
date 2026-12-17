@@ -96,6 +96,8 @@ export function requestTexture(source, options = {}) {
     target.needsUpdate = true;
     state.state = "ready";
     scope.diagnostics?.resolve({ code: "TEXTURE_RESOURCE_FAILED", source });
+    // The frame is coalesced, after material binding microtasks have run.
+    scope.invalidate?.();
     return target;
   }).catch((error) => {
     state.state = error?.name === "AbortError" ? "cancelled" : "error";

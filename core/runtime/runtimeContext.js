@@ -142,6 +142,7 @@ function createRuntimeContext() {
   const ctx = {
     __isThreeJsonRuntimeContext: true,
     signal: lifetime.signal,
+    invalidate: null,
     disposed: false,
     capabilityResources: createPreparedCapabilityStore(),
     diagnostics,
@@ -149,6 +150,7 @@ function createRuntimeContext() {
     dispose() {
       if (ctx.disposed) return;
       ctx.disposed = true;
+      ctx.invalidate = null;
       lifetime.abort(new DOMException("Runtime disposed.", "AbortError"));
       diagnostics.dispose();
       for (let i = 0; i < DISPOSE_ORDER.length; i++) {

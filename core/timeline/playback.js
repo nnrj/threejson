@@ -142,8 +142,13 @@ export function createSceneTimelineController(runtime, input = {}, options = {})
 }
 
 export async function attachSceneTimeline(runtime, timeline, options = {}) {
+  options.signal?.throwIfAborted();
   runtime.timeline?.dispose();
-  await prepareTimelineResources(runtime, options);
+  // Interactive scenes can paint materials as their maps arrive. Still bind
+  // tracks/effects synchronously with scene creation and validate their targets.
+  if (options.executionMode !== "interactive" || options.strict === true) {
+    await prepareTimelineResources(runtime, options);
+  }
   if (timeline.effects?.length) {
     const { prepareParticleEffects } = await import("./particleEffects.js");
     options = { ...options, effects: await prepareParticleEffects(runtime, timeline.effects, options) };
@@ -158,6 +163,6 @@ export async function attachSceneTimeline(runtime, timeline, options = {}) {
     runtime.dispose = () => { runtime.timeline?.dispose(); dispose?.call(runtime); };
     wrappedDisposers.add(runtime);
   }
-  if (options.autoPlay !== false) controller.play();
+  if (options.executionMode !== "export" && options.autoPlay !== false) controller.play();
   return controller;
 }

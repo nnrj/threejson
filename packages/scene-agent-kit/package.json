@@ -1,6 +1,6 @@
 {
   "name": "@threejson/scene-agent-kit",
-  "version": "0.1.0-alpha.5",
+  "version": "0.1.0-alpha.6",
   "description": "Framework-neutral conversational ThreeJSON scene authoring: routing, generation and adjustment orchestration, settings, progress contracts, and persistence adapters.",
   "author": "nnrj <tianhehechu2017@gmail.com>",
   "repository": {
@@ -49,8 +49,8 @@
     "README.md"
   ],
   "peerDependencies": {
-    "@threejson/host-kit": "^0.1.0-alpha.5",
-    "threejson": "^0.1.0-alpha.12"
+    "@threejson/host-kit": "^0.1.0-alpha.6",
+    "threejson": "^0.1.0-alpha.13"
   },
   "devDependencies": {
     "@threejson/host-kit": "file:../host-kit",

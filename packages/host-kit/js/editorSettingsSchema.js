@@ -591,7 +591,7 @@ export const EDITOR_SETTINGS_FIELDS = [
       path: "render.earlyRenderWhileLoading",
       type: "checkbox",
       label: "加载中提前渲染",
-      hint: "启用后在场景加载阶段提前启动渲染循环，遮罩期间也可看到画面。"
+      hint: "首次加载时分批显示场景预览。切换场景时，原画面保留到新场景加载完成。"
     },
     {
       section: "render",

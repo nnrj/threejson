@@ -2892,6 +2892,22 @@ html, body {
       font-size: 15px;
     }
 
+    canvas[data-loading-preview] ~ #editorStartupEmptyState {
+      display: none;
+    }
+
+    canvas[data-loading-preview] ~ #loadingMask {
+      background: transparent;
+      align-items: flex-start;
+      padding-top: 12px;
+    }
+
+    canvas[data-loading-preview] ~ #loadingMask .loadingMaskInner {
+      padding: 6px 12px;
+      background: rgba(30, 30, 30, 0.76);
+      border-radius: 6px;
+    }
+
     .loadingMaskInner {
       display: inline-flex;
       align-items: center;

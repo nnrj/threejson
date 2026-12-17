@@ -309,7 +309,7 @@ export async function waitForThreejsonRuntimeCdn(version, options = {}) {
       const response = await fetchImpl(`${baseUrl}${separator}release-check=${now()}`, {
         cache: "no-store",
         redirect: "follow",
-        signal: AbortSignal.timeout(requestTimeoutMs)
+        signal: AbortSignal.timeout(Math.max(1, Math.ceil(Math.min(requestTimeoutMs, deadline - now()))))
       });
       const source = response.ok ? await response.text() : "";
       if (response.ok && /\bcreateJsonScene\b/.test(source)) {
@@ -319,14 +319,16 @@ export async function waitForThreejsonRuntimeCdn(version, options = {}) {
         ? "响应中缺少 createJsonScene 导出"
         : `HTTP ${response.status}`;
     } catch (error) {
-      lastFailure = error?.message || String(error);
+      const code = error?.cause?.code || error?.code;
+      lastFailure = error?.name === "TimeoutError" ? "网络请求超时"
+        : [error?.message || String(error), code].filter(Boolean).join(" / ");
     }
     onAttempt({ attempt, lastFailure, url: baseUrl });
     if (now() >= deadline) break;
     await sleep(Math.max(0, Math.min(intervalMs, deadline - now())));
-  } while (now() <= deadline);
+  } while (now() < deadline);
 
-  throw new Error(`jsDelivr 尚未提供 ${baseUrl}（${lastFailure}）。请稍后使用 --resume 重试发布。`);
+  throw new Error(`未能验证 jsDelivr：${baseUrl}（${lastFailure}）。网络异常不代表 npm 发布失败。可单独运行 npm run release:cdn 复查。`);
 }
 
 function currentVersions() {
@@ -681,7 +683,7 @@ async function confirmPublish(flags, plan) {
 function parsePositiveSeconds(value, fallback, label) {
   if (value == null || value === "") return fallback;
   const seconds = Number(value);
-  if (!Number.isFinite(seconds) || seconds <= 0) throw new Error(`${label} 必须是大于 0 的秒数。`);
+  if (typeof value === "boolean" || !Number.isFinite(seconds) || seconds <= 0) throw new Error(`${label} 必须是大于 0 的秒数。`);
   return seconds;
 }
 
@@ -696,16 +698,8 @@ async function waitForPublishedPackage(name, version, { timeoutMs = 60_000, inte
   throw new Error(`npm registry 尚未提供 ${name}@${version}；请稍后使用 --resume 重试发布。`);
 }
 
-async function requirePublishedRuntimeReady(version, flags = {}) {
-  const timeoutSeconds = parsePositiveSeconds(
-    flags["cdn-timeout"],
-    DEFAULT_CDN_TIMEOUT_SECONDS,
-    "--cdn-timeout"
-  );
-  console.log(`\n验证 npm registry 中的 threejson@${version} ...`);
-  await waitForPublishedPackage("threejson", version, {
-    timeoutMs: Math.min(timeoutSeconds * 1000, 60_000)
-  });
+async function checkRuntimeCdn(version, flags) {
+  const timeoutSeconds = parsePositiveSeconds(flags["cdn-timeout"], DEFAULT_CDN_TIMEOUT_SECONDS, "--cdn-timeout");
   console.log(`验证固定 CDN runtime：${threejsonRuntimeCdnUrl(version)}`);
   const result = await waitForThreejsonRuntimeCdn(version, {
     timeoutMs: timeoutSeconds * 1000,
@@ -714,6 +708,22 @@ async function requirePublishedRuntimeReady(version, flags = {}) {
     }
   });
   console.log(`固定 CDN runtime 已就绪（第 ${result.attempt} 次检查）。`);
+}
+
+export async function verifyRuntimeBeforePackages(version, flags, {
+  registry = waitForPublishedPackage, cdn = checkRuntimeCdn
+} = {}) {
+  console.log(`\n验证 npm registry 中的 threejson@${version} ...`);
+  await registry("threejson", version);
+  if (flags["defer-cdn"] === true) {
+    console.log("根包已可从 npm 获取。按要求推迟 CDN 验证，继续发布组件。");
+    return;
+  }
+  try {
+    await cdn(version, flags);
+  } catch (error) {
+    throw new Error(`${error.message}\n后续组件尚未继续发布。请用 npm run release:publish -- --resume 续发；如只完成 npm 发布，可追加 --defer-cdn。`, { cause: error });
+  }
 }
 
 async function commandPublish(flags = {}, comparison = null) {
@@ -732,6 +742,7 @@ async function commandPublish(flags = {}, comparison = null) {
   const rootLocalMetadata = inspectLocalPackage(rootItem);
   assertThreejsonPackMetadata(rootLocalMetadata);
 
+  if (flags["defer-cdn"]) console.log("本次仅完成 npm 发布，推迟 jsDelivr 验证。请勿提前推送触发站点部署。");
   await confirmPublish(flags, plan);
   for (const item of plan) {
     if (item.action === "publish") {
@@ -746,11 +757,13 @@ async function commandPublish(flags = {}, comparison = null) {
     }
 
     if (item.key === "threejson" && !dryRun) {
-      await requirePublishedRuntimeReady(item.version, flags);
+      await verifyRuntimeBeforePackages(item.version, flags);
     }
   }
 
-  if (!dryRun) {
+  if (!dryRun && flags["defer-cdn"]) {
+    console.log("\nnpm 发布命令已完成。尚未验证 CDN，请运行 npm run release:cdn；release:tag 仍强制校验 npm 包和 CDN，验证前不要部署站点。");
+  } else if (!dryRun) {
     console.log("\n所有 npm 包已发布，固定版本的 threejson/runtime 已在 jsDelivr 就绪。现在可以部署 Shower。 ");
   }
 }
@@ -791,7 +804,9 @@ async function commandTag(flags = {}) {
   const state = requireValidReleaseState();
   const head = requireCleanReleaseCommit(state.versions.threejson);
   await verifyPublishedReleaseMatchesWorkspace(state, await comparisonOptions(flags));
-  await requirePublishedRuntimeReady(state.versions.threejson, flags);
+  // All npm versions (including the root) were just verified above. Never
+  // defer this check when creating or pushing a release tag.
+  await checkRuntimeCdn(state.versions.threejson, flags);
 
   const tagName = String(flags["tag-name"] || `v${state.versions.threejson}`);
   runGit(["check-ref-format", `refs/tags/${tagName}`]);
@@ -860,6 +875,7 @@ function printHelp() {
   npm run release:test            发布前测试
   npm run release:pack            按发布清单生成 tarball
   npm run release:publish         按依赖顺序发布
+  npm run release:cdn             只检查当前根包固定版本的 jsDelivr runtime
   npm run release:tag             发布后创建可选 Git tag
   npm run release:all             版本升级 + 预检 + 测试 + 打包 + 发布
   npm run release:check           只检查版本与依赖一致性
@@ -874,8 +890,10 @@ preflight / publish / tag / all 的文件对比选项：
   未指定时执行前询问，默认跳过；非交互环境默认跳过。--yes 不启用文件对比。
   摘要不同且跳过对比时停止，不能将未验证包静默标为一致。
 
-publish 可选参数：
-  --tag alpha --cdn-timeout 180 --resume --dry-run --yes
+publish / all 可选参数：
+  --defer-cdn                     仅推迟 CDN 验证，仍须确认根包可从 npm 获取；打 tag 前强制验证
+  --tag alpha --cdn-timeout 180 --resume --yes
+  --dry-run                       仅 publish，all 不接受预演
 
 tag 可选参数：
   --tag-name v0.1.0-alpha.10 --cdn-timeout 180 --push --remote origin --yes
@@ -902,7 +920,15 @@ export async function main(argv = process.argv.slice(2)) {
   const command = parsed.command || await interactiveMenu();
   if (command === "exit") return;
   if (command === "help" || command === "--help") return printHelp();
+  if (parsed.flags["defer-cdn"] !== undefined &&
+      (parsed.flags["defer-cdn"] !== true || !["publish", "all"].includes(command))) {
+    throw new Error("--defer-cdn 仅可用于 publish / all，且不接受值。");
+  }
+  if (parsed.flags["cdn-timeout"] !== undefined) {
+    parsePositiveSeconds(parsed.flags["cdn-timeout"], DEFAULT_CDN_TIMEOUT_SECONDS, "--cdn-timeout");
+  }
   if (command === "check") return requireValidReleaseState();
+  if (command === "cdn") return checkRuntimeCdn(currentVersions().threejson, parsed.flags);
   if (command === "version") return commandVersion(parsed.flags);
   if (command === "preflight") return commandPreflight(parsed.flags);
   if (command === "test") return commandTest();

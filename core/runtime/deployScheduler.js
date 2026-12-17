@@ -13,7 +13,7 @@ import { resolveRuntimeContext } from "./runtimeContext.js";
 const DEPLOY_PHASES = [2, 3, 4];
 
 export function createDeploySchedulerStore() {
-  /** @type {{ cancelled: boolean, timers: number[], rafId: number|null, onCancel: (() => void)|null }|null} */
+  /** @type {{ cancelled: boolean, timers: number[], retryDelays: Set<() => void>, rafId: number|null, onCancel: (() => void)|null }|null} */
   let activeRun = null;
 
   /**
@@ -24,6 +24,7 @@ export function createDeploySchedulerStore() {
       return;
     }
     activeRun.cancelled = true;
+    for (const cancel of activeRun.retryDelays) cancel();
     for (let i = 0; i < activeRun.timers.length; i++) {
       clearTimeout(activeRun.timers[i]);
     }
@@ -43,10 +44,11 @@ export function createDeploySchedulerStore() {
   /**
    * @param {Array<object>} jobs
    * @param {ReturnType<typeof resolveDeploySchedulerConfig>} config
-   * @param {{ onProgress?: (info: { done: number, total: number, phase: number, id?: string }) => void }} [hooks]
+   * @param {{ signal?: AbortSignal, offline?: boolean, onProgress?: (info: { done: number, total: number, phase: number, id?: string }) => void }} [hooks]
    * @returns {Promise<void>}
    */
   function runDeployJobsScheduled(jobs, config, hooks = {}) {
+    if (hooks.signal?.aborted) return Promise.reject(hooks.signal.reason);
     cancelActiveDeployScheduler();
     const sorted = sortDeployJobs(jobs);
     if (sorted.length === 0) {
@@ -54,17 +56,21 @@ export function createDeploySchedulerStore() {
     }
     const run = {
       cancelled: false,
+      retryDelays: new Set(),
       timers: [],
       rafId: null,
       onCancel: null
     };
     activeRun = run;
+    const abort = () => { if (activeRun === run) cancelActiveDeployScheduler(); };
+    hooks.signal?.addEventListener("abort", abort, { once: true });
     const phaseGroups = groupJobsByDeployPhase(sorted);
     const total = sorted.length;
     let done = 0;
     const onProgress = typeof hooks.onProgress === "function" ? hooks.onProgress : null;
 
     const notify = (job) => {
+      if (run.cancelled) return;
       done += 1;
       if (onProgress) {
         onProgress({
@@ -76,9 +82,9 @@ export function createDeploySchedulerStore() {
       }
     };
 
-    const runSyncScheduled = (syncJobs) => {
+    const runSyncScheduled = async (syncJobs) => {
       if (!syncJobs.length) {
-        return Promise.resolve();
+        return;
       }
       const wrapped = syncJobs.map((job) => ({
         ...job,
@@ -87,6 +93,15 @@ export function createDeploySchedulerStore() {
           notify(job);
         }
       }));
+      // Offline export cannot depend on window animation frames (hidden tabs).
+      // Keep the same phase ordering, retry budget and async concurrency.
+      if (hooks.offline) {
+        for (const job of wrapped) {
+          if (run.cancelled) return;
+          await job.run();
+        }
+        return;
+      }
       if (config.policy === "timeslot") {
         return runTimeslot(wrapped, config, run);
       }
@@ -136,7 +151,9 @@ export function createDeploySchedulerStore() {
           }),
         Promise.resolve()
       )
+      .then(() => hooks.signal?.throwIfAborted())
       .finally(() => {
+        hooks.signal?.removeEventListener("abort", abort);
         if (activeRun === run) {
           for (const timer of run.timers) clearTimeout(timer);
           if (run.rafId != null && typeof cancelAnimationFrame === "function") cancelAnimationFrame(run.rafId);
@@ -246,7 +263,7 @@ export function isRecordDeployImmediate(sceneConfig, record) {
 
 /**
  * @param {Array<object>} records
- * @param {(record: object) => void|Promise<void>} deployOne
+ * @param {(record: object, finalAttempt: boolean) => void|Promise<void>} deployOne
  * @param {(record: object) => number} [getPhase]
  * @param {object} [sceneConfig]
  * @returns {Array<{
@@ -255,7 +272,7 @@ export function isRecordDeployImmediate(sceneConfig, record) {
  *   priority: number,
  *   kind: "sync"|"async",
  *   forceImmediate: boolean,
- *   run: () => void|Promise<void>
+ *   run: (finalAttempt?: boolean) => void|Promise<void>
  * }>}
  */
 export function buildDeployJobs(records, deployOne, getPhase, sceneConfig = {}) {
@@ -287,7 +304,7 @@ export function buildDeployJobs(records, deployOne, getPhase, sceneConfig = {}) 
         priority,
         kind,
         forceImmediate,
-        run: () => deployOne(record)
+        run: (finalAttempt = true) => deployOne(record, finalAttempt)
       });
     }
   }
@@ -312,14 +329,20 @@ function getRecordDeployPhase(record) {
   return 2;
 }
 
-function delayMs(ms) {
+function delayMs(ms, run) {
   return new Promise((resolve) => {
-    setTimeout(resolve, ms);
+    const finish = () => {
+      clearTimeout(timer);
+      run.retryDelays.delete(finish);
+      resolve();
+    };
+    const timer = setTimeout(finish, ms);
+    run.retryDelays.add(finish);
   });
 }
 
 /**
- * @param {{ run: () => void|Promise<void> }} job
+ * @param {{ run: (finalAttempt?: boolean) => void|Promise<void>, kind?: string }} job
  * @param {ReturnType<typeof resolveDeploySchedulerConfig>} config
  * @param {{ cancelled: boolean }} run
  */
@@ -332,17 +355,17 @@ async function executeJobWithRetry(job, config, run) {
       return;
     }
     try {
-      const result = job.run();
+      const result = job.run(attempt === maxAttempts);
       if (result && typeof result.then === "function") {
         await result;
       }
       return;
     } catch (err) {
       attempt += 1;
-      if (attempt > maxAttempts) {
+      if (run.cancelled || err?.name === "AbortError" || attempt > maxAttempts) {
         throw err;
       }
-      await delayMs(backoffMs * attempt);
+      await delayMs(backoffMs * attempt, run);
     }
   }
 }
@@ -409,10 +432,11 @@ export function runDeployJobsImmediate(jobs) {
  * Used when deployScheduler.mode is "immediate" on async scene load paths (e.g. createJsonScene).
  * For fire-and-forget burst deploy (sync subset), use {@link runDeployJobsImmediate}.
  * @param {Array<object>} jobs
- * @param {{ onProgress?: (info: { done: number, total: number, phase: number, id?: string }) => void }} [hooks]
+ * @param {{ signal?: AbortSignal, onProgress?: (info: { done: number, total: number, phase: number, id?: string }) => void }} [hooks]
  * @returns {Promise<void>}
  */
 export async function runDeployJobs(jobs, hooks = {}) {
+  hooks.signal?.throwIfAborted();
   const sorted = sortDeployJobs(jobs);
   const run = { cancelled: false };
   const total = sorted.length;
@@ -427,13 +451,14 @@ export async function runDeployJobs(jobs, hooks = {}) {
         id: sorted[i]?.id
       });
     }
+    hooks.signal?.throwIfAborted();
   }
 }
 
 /**
  * @param {Array<object>} jobs
  * @param {ReturnType<typeof resolveDeploySchedulerConfig>} config
- * @param {{ onProgress?: (info: { done: number, total: number, phase: number, id?: string }) => void }} [hooks]
+ * @param {{ signal?: AbortSignal, offline?: boolean, onProgress?: (info: { done: number, total: number, phase: number, id?: string }) => void }} [hooks]
  * @param {*} [runtimeScope]
  * @returns {Promise<void>}
  */
@@ -505,7 +530,7 @@ function runFrameBudget(jobs, config, run) {
       const t0 = typeof performance !== "undefined" ? performance.now() : Date.now();
       let count = 0;
       while (
-        index < jobs.length
+        !run.cancelled && index < jobs.length
         && count < config.maxJobsPerFrame
         && (typeof performance !== "undefined" ? performance.now() : Date.now()) - t0 < config.maxFrameMs
       ) {
@@ -546,7 +571,6 @@ function runFrameBudget(jobs, config, run) {
 function runTimeslot(jobs, config, run) {
   return new Promise((resolve, reject) => {
     let pending = jobs.length;
-    let delayCount = 0;
     const finish = () => {
       resolve();
     };
@@ -561,7 +585,7 @@ function runTimeslot(jobs, config, run) {
       }
     };
     for (let i = 0; i < jobs.length; i++) {
-      const slot = delayCount * config.fluxMs;
+      const slot = Math.floor(i / config.density) * config.fluxMs;
       const job = jobs[i];
       const timerId = setTimeout(() => {
         if (run.cancelled) {
@@ -584,9 +608,6 @@ function runTimeslot(jobs, config, run) {
         })();
       }, slot);
       run.timers.push(timerId);
-      if (i % config.density === 0) {
-        delayCount += 1;
-      }
     }
   });
 }

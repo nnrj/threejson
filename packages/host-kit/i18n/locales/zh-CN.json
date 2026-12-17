@@ -106,7 +106,7 @@
   "settings.fields.render.overrideSceneRenderLoop": "覆盖场景配置（fps / lowFps）",
   "settings.hints.render.overrideSceneRenderLoop": "启用后使用当前编辑器设置覆盖场景 JSON 中的 fps / lowFps。",
   "settings.fields.render.earlyRenderWhileLoading": "加载中提前渲染",
-  "settings.hints.render.earlyRenderWhileLoading": "启用后在场景加载阶段提前启动渲染循环，遮罩期间也可看到画面。",
+  "settings.hints.render.earlyRenderWhileLoading": "首次加载时分批显示场景预览。切换场景时，原画面保留到新场景加载完成。",
   "settings.fields.render.sceneAutoRotate": "场景自动旋转（可被场景 JSON 覆盖）",
   "settings.hints.render.sceneAutoRotate": "场景 JSON 中的 sceneAutoRotate 优先。",
   "settings.fields.render.defaultFov": "默认 FOV",

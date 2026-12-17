@@ -54,7 +54,10 @@ export function createModelLoadScope(scene, options = {}, fallbackManager) {
   };
   manager.itemError = (url) => {
     error(url); report("itemError", url);
-    if (!controller.signal.aborted) context.diagnostics?.report({ code: "MODEL_RESOURCE_FAILED", source: url, message: "An imported model resource could not be loaded." });
+    if (!controller.signal.aborted) {
+      context.diagnostics?.report({ code: "MODEL_RESOURCE_FAILED", source: url, message: "An imported model resource could not be loaded." });
+      options.onResourceError?.(url);
+    }
   };
   return {
     context, manager, signal: controller.signal, run, check,

@@ -107,7 +107,7 @@ export const EDITOR_SETTINGS_LABELS_EN = {
   "settings.fields.render.overrideSceneRenderLoop": "Override Scene Config (fps / lowFps)",
   "settings.hints.render.overrideSceneRenderLoop": "When enabled, editor settings override fps / lowFps in scene JSON.",
   "settings.fields.render.earlyRenderWhileLoading": "Early Render While Loading",
-  "settings.hints.render.earlyRenderWhileLoading": "When enabled, starts the render loop during scene load so the viewport is visible behind the overlay.",
+  "settings.hints.render.earlyRenderWhileLoading": "Preview the first scene as objects load. When switching scenes, keep the current view until the next scene is ready.",
   "settings.fields.render.sceneAutoRotate": "Scene Auto-Rotate (overridable by scene JSON)",
   "settings.hints.render.sceneAutoRotate": "sceneAutoRotate in scene JSON takes precedence.",
   "settings.fields.render.defaultFov": "Default FOV",

@@ -32,6 +32,7 @@ import {
 } from "../../../../core/handler/sceneLoadHandler.js";
 import { isLoadableScenePayload } from "../../../../core/handler/sceneFriendlyNormalizer.js";
 import { buildEditorScenePayload } from "../../shared/js/buildEditorRuntimeConfig.js";
+import { loadWithScenePreview } from "../../shared/js/sceneLoadingPreview.js";
 import { createEditorSysConfig } from "../../shared/js/createEditorSysConfig.js";
 import { resolveSceneHostUrl, sceneHostAssetUrl } from "../../shared/js/sceneHostPaths.js";
 import {
@@ -676,14 +677,6 @@ export async function bootstrapSceneHostEditor() {
     }
   }
 
-  function startEditorRenderLoopEarly() {
-    if (!renderLoop) {
-      return;
-    }
-    renderLoop.setComposer(editorInteraction?.getComposer?.() ?? null);
-    renderLoop.start();
-  }
-
   function teardownGraphics() {
     activeSceneLoad?.abort(); activeSceneLoad = null;
     authoringSession?.dispose();
@@ -823,17 +816,6 @@ export async function bootstrapSceneHostEditor() {
       afterRender: () => {
         renderViewportGizmoOverlay();
       },
-      async onRuntimeReady(ctx) {
-        assignRuntime(ctx.runtime);
-        syncViewportGizmoFromSettings();
-        if (scene?.isScene) {
-          trackDisposableResource(scene);
-        }
-        windowResize();
-        if (editorSettings?.render?.earlyRenderWhileLoading !== false) {
-          startEditorRenderLoopEarly();
-        }
-      },
       ...extra
     };
     if (flags.autoFillLights === false) opts.autoFillLights = false;
@@ -860,7 +842,6 @@ export async function bootstrapSceneHostEditor() {
     return {
       canvas,
       options: {
-        onRuntimeReady() {},
         afterRender: () => { if (committed) renderViewportGizmoOverlay(); }
       },
       commit() {
@@ -896,22 +877,31 @@ export async function bootstrapSceneHostEditor() {
 
   function buildAuthoringRuntimeOptions() {
     return {
-      ...buildCreateJsonSceneOptions({}), onRuntimeReady() {},
+      ...buildCreateJsonSceneOptions({}),
+      executionMode: "interactive",
       createViewport: createEditorStagingViewport,
       onRuntimeChanged: (next, previous) => { if (next) replaceEditorRuntime(next, previous); }
     };
   }
 
   async function prepareFullEditorRuntime(create, flags, generation = sceneLoadGeneration) {
+    if (generation !== sceneLoadGeneration) throw new DOMException("Scene changed during loading.", "AbortError");
     activeSceneLoad?.abort();
     const load = new AbortController(); activeSceneLoad = load;
-    await waitCanvasLayout();
-    load.signal.throwIfAborted();
     const previous = sceneRuntime;
-    const viewport = createEditorStagingViewport();
-    let next, committed = false;
+    let viewport, next, committed = false;
     try {
-      next = await create(buildCreateJsonSceneOptions(flags, { ...viewport.options, canvas: viewport.canvas, signal: load.signal }));
+      await waitCanvasLayout();
+      load.signal.throwIfAborted();
+      viewport = createEditorStagingViewport();
+      const options = buildCreateJsonSceneOptions(flags, {
+        ...viewport.options, canvas: viewport.canvas, signal: load.signal,
+        executionMode: "interactive",
+        viewportSize: { width: sysConfig.canvasWidth, height: sysConfig.canvasHeight }
+      });
+      next = !previous && editorSettings?.render?.earlyRenderWhileLoading !== false
+        ? await loadWithScenePreview(create, options)
+        : await create(options);
       load.signal.throwIfAborted();
       if (generation !== sceneLoadGeneration) throw new DOMException("Scene changed during loading.", "AbortError");
       viewport.commit(); committed = true;
@@ -921,8 +911,8 @@ export async function bootstrapSceneHostEditor() {
         viewport.rollback();
         if (previous) replaceEditorRuntime(previous, next, false);
       }
-      next?.dispose?.(); viewport.dispose();
-      if (activeSceneLoad === load) {
+      next?.dispose?.(); viewport?.dispose();
+      if (activeSceneLoad === load && generation === sceneLoadGeneration) {
         const saved = authoringSession?.export({ assertExportable: false });
         if (saved) sysConfig.jsonData = saved;
       }
@@ -950,13 +940,11 @@ export async function bootstrapSceneHostEditor() {
     editorInteraction?.refreshBoxEdgeColor?.();
     gridHelper?.syncEditorGridHelperFromSettings?.();
     editorChromeUi?.syncBottomBarHelperToggles?.();
-    windowResize();
   }
 
   async function subInit(generation = sceneLoadGeneration) {
     ui.setLoadingMessage(t("editor.message.loadingSceneJson", "Loading scene JSON..."));
     await initSceneRuntime(generation);
-    ensureRenderLoopStarted();
     finishEditorSceneLoad();
   }
 
@@ -974,7 +962,10 @@ export async function bootstrapSceneHostEditor() {
     ui.setLoadingMessage(t("editor.message.sceneLoadDone", "3D scene loaded."));
     const delay = getSceneLoadDoneDelayMs(editorSettings);
     if (delay > 0) {
-      window.setTimeout(() => ui.setLoading(false), delay);
+      const generation = sceneLoadGeneration;
+      window.setTimeout(() => {
+        if (generation === sceneLoadGeneration) ui.setLoading(false);
+      }, delay);
     } else {
       ui.setLoading(false);
     }
@@ -1023,6 +1014,7 @@ export async function bootstrapSceneHostEditor() {
   async function ingestScenePayload(sceneJsonObject, hintLabel = "", ingestOptions = {}) {
     return suppressCanvasDirty.runAsync(async () => {
       const loadGeneration = ++sceneLoadGeneration;
+      activeSceneLoad?.abort();
       const result = await runEditorSceneImport(async () => {
         let payload = resolveScenePayloadForLoad(sceneJsonObject, { label: hintLabel });
         if (!isLoadableScenePayload(payload)) {
@@ -1417,6 +1409,10 @@ export async function bootstrapSceneHostEditor() {
 
   async function closeCurrentScene() {
     if (!hasRuntimeReady()) {
+      sceneLoadGeneration += 1;
+      activeSceneLoad?.abort();
+      ui.setLoading(false);
+      openOrCloseProgressManager(false);
       toggleStartupEmptyState(true);
       closeAllDropdowns();
       return;

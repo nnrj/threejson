@@ -1,6 +1,6 @@
 {
   "name": "threejson",
-  "version": "0.1.0-alpha.12",
+  "version": "0.1.0-alpha.13",
   "description": "JSON-driven Three.js scene runtime: declarative 3D scenes, builders, and handlers.",
   "author": "nnrj <tianhehechu2017@gmail.com>",
   "repository": {
@@ -161,6 +161,7 @@
     "release:test": "node tools/dev/release/threejson-release.mjs test",
     "release:pack": "node tools/dev/release/threejson-release.mjs pack",
     "release:publish": "node tools/dev/release/threejson-release.mjs publish",
+    "release:cdn": "node tools/dev/release/threejson-release.mjs cdn",
     "release:tag": "node tools/dev/release/threejson-release.mjs tag",
     "release:all": "node tools/dev/release/threejson-release.mjs all"
   },

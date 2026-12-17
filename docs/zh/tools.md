@@ -84,7 +84,13 @@ sceneConfig / JSON 显式字段
 | **B. 加载策略** | `createJsonScene` options | `autoFillLights`、`autoFitCamera`（auto/off/prompt） |
 | **C. 显式压过 JSON** | 独立 checkbox + hint | `deployAutoFitOverrideExplicitCamera`、`overrideSceneRenderLoop`（覆盖 JSON 的 fps/lowFps） |
 
-补充：`earlyRenderWhileLoading` 为宿主渲染体验开关（默认开启），仅控制加载阶段是否提前启动 renderLoop，不改变场景 JSON 内容与持久化语义。
+`earlyRenderWhileLoading` 是宿主开关，默认开启。编辑器首次打开场景时，按加载批次绘制不可操作的预览，不提前运行时间轴或后处理。替换场景时保留原画面，成功后再切换。关闭开关只隐藏加载预览，不改场景 JSON。播放器仍可在加载期间启动渲染循环。
+
+- 首次预览通过 `createJsonScene` 的 `defaultDeployScheduler` 提供分帧默认值；显式 `sceneConfig.deployScheduler` 优先，包括 `mode: "immediate"` 和 `enabled: false`。仅当加载跨帧时才显示中间画面。
+- `executionMode` 是运行时选项，不是文档字段。编辑器和普通场景卡片使用 `"interactive"`：时间轴仍校验轨道，但不等所有贴图；按需渲染会在贴图到达后重绘。HTML/图片信息面板失败可退回文字（`required: true` 禁止），普通外部模型仅在明确 `required: false` 时允许用空组保留记录。诊断信息和源描述保留。
+- `"playback"`、`"export"` 等待资源就绪，导出不自动播放。传入 `timeline: false` 时由宿主自行接管时间轴与就绪检查，例如 media-kit。未指定模式沿用原有行为。静态 3D 场景不需视频模块。
+
+本地回归：在仓库根目录运行 `node tools/dev/verify-scene-loading.mjs`（需安装项目依赖及浏览器，可用 `THREEJSON_BROWSER` 指定 Chromium 可执行文件）。
 
 不为每个 `sceneConfig` 字段增加「取代 JSON」复选框。远期分类级总开关见 [`lab/sysconfig-sceneconfig-settings-memo.md`](../../lab/sysconfig-sceneconfig-settings-memo.md)（**本期不实现**）。
 

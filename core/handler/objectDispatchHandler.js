@@ -249,7 +249,7 @@ function deployObjectRecord(targetRoot, record, ctx = {}) {
     return;
   }
   if (objType === "infopanel") {
-    return deployInfoPanel(targetRoot, record);
+    return deployInfoPanel(targetRoot, record, { runtimeScope: ctx.scene, signal: ctx.signal, allowFallback: ctx.allowResourceFallback });
   }
   if (objType === "text") {
     return ctx.awaitTextDeploy

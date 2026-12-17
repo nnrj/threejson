@@ -177,7 +177,7 @@ function editorHarness({ failLoad = false, confirm = true, flags = {} } = {}) {
     editorSessionRecovery: { clearAutoSnapshotOnNewIngest() { counters.snapshotsCleared++; } },
     rightSidebarCache: null, sceneImportFeedback: () => out
   };
-  const create = new Function(...Object.keys(dependencies), `let sceneLoadGeneration = 0, pendingCreateJsonSceneFlags;
+  const create = new Function(...Object.keys(dependencies), `let sceneLoadGeneration = 0, pendingCreateJsonSceneFlags, activeSceneLoad;
     ${extract("ingestScenePayload", "function sceneImportFeedback(")}
     return ingestScenePayload;`);
   return { ingest: create(...Object.values(dependencies)), config, old, out, counters };
