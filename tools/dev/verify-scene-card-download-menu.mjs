@@ -73,6 +73,19 @@ try {
     await page.evaluate(react => window.mountCard(react), react);
     assert.equal(await trigger.count(), 1);
     assert.equal(await page.locator('.sceneCardActionBar button[aria-label="下载 JSON"]').count(), 0);
+    // A late quality report must not push the download bar away from the canvas.
+    const toolbarGap = () => page.evaluate(() =>
+      document.querySelector(".sceneCardActionBar").getBoundingClientRect().top -
+      document.querySelector(".sceneCardCanvasWrap").getBoundingClientRect().bottom);
+    assert.equal(await toolbarGap(), 0);
+    await page.evaluate(() => window.card.setQualityReport({ stale: true }));
+    const quality = page.locator("summary").filter({ hasText: "质量检查" });
+    await quality.waitFor();
+    assert.equal(await toolbarGap(), 0);
+    await quality.click();
+    assert.equal(await toolbarGap(), 0);
+    await page.evaluate(() => window.card.setQualityReport(null));
+    await quality.waitFor({ state: "hidden" });
     await openMenu(modelItems);
     await page.keyboard.press("End");assert.equal(await page.locator(":focus").textContent(), modelItems[2]);
     await page.keyboard.press("Home");assert.equal(await page.locator(":focus").textContent(), modelItems[0]);

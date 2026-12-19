@@ -94,7 +94,8 @@ export function createThreeBoxSceneCard(cardOptions = {}) {
   const qualityDetails = document.createElement("details"), qualityTitle = document.createElement("summary"), qualityBody = document.createElement("pre");
   Object.assign(qualityDetails.style, { padding: "8px 12px", fontSize: "12px", maxHeight: "220px", overflow: "auto", overflowWrap: "anywhere" });
   Object.assign(qualityBody.style, { whiteSpace: "pre-wrap", fontFamily: "inherit" });
-  qualityDetails.hidden = true; qualityDetails.append(qualityTitle, qualityBody); el.appendChild(qualityDetails);
+  qualityDetails.hidden = true;
+  qualityDetails.append(qualityTitle, qualityBody);
   let currentQualityReport = null;
   function setQualityReport(report) {
     currentQualityReport = report;
@@ -208,14 +209,13 @@ export function createThreeBoxSceneCard(cardOptions = {}) {
     actionBtnHtml(t("threebox.sceneCard.refresh", "刷新画布"), "&#8635;"),
     actionBtnHtml(t("threebox.sceneCard.fullscreen", "全屏"), "&#10021;")
   ].join("");
-  el.appendChild(actionBar);
   const mediaBtn = document.createElement("button");
   mediaBtn.type = "button"; mediaBtn.className = "sceneCardActionBtn"; mediaBtn.textContent = "▣";
   mediaBtn.title = t("threebox.sceneCard.mediaExport", "时间线 / 图片 / 视频"); mediaBtn.setAttribute("aria-label", mediaBtn.title);
   mediaBtn.addEventListener("click", () => void handleMediaExport());
   actionBar.appendChild(mediaBtn);
   const diagnosticsView = createSceneResourceDiagnosticsView();
-  el.appendChild(diagnosticsView.element);
+  el.append(actionBar, qualityDetails, diagnosticsView.element);
   const [downloadBtn, openEditorBtn, openPlayerBtn, refreshBtn, fullscreenBtn] =
     actionBar.querySelectorAll(".sceneCardActionBtn");
   downloadBtn.classList.add("sceneCardDownloadBtn");
